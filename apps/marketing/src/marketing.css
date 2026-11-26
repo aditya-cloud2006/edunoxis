@@ -45,7 +45,7 @@ html {
   color: var(--text);
   background: var(--bg);
   position: relative;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Ambient Apple-style crimson/pearl mesh blobs */
@@ -68,7 +68,7 @@ html {
     radial-gradient(560px circle at 50% 75%, rgba(251, 113, 133, 0.10), transparent 60%);
 }
 
-.mkt-root > *:not(.mkt-ambient) {
+.mkt-root > *:not(.mkt-ambient):not(.mkt-nav-wrap) {
   position: relative;
   z-index: 1;
 }
@@ -151,27 +151,47 @@ html {
   padding: 22px;
 }
 
-/* Floating Apple Glass Navbar */
+/* Full-Width Flush Apple Glass Navbar */
+.mkt-root > .mkt-nav-wrap,
 .mkt-nav-wrap {
-  position: sticky;
-  top: 14px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 40;
-  padding: 0 16px;
+  padding: 0;
 }
 
 .mkt-nav {
-  max-width: 1150px;
-  margin: 0 auto;
-  background: var(--panel);
+  width: 100%;
+  margin: 0;
+  background: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(24px) saturate(190%);
   -webkit-backdrop-filter: blur(24px) saturate(190%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-  border-radius: 999px;
-  padding: 8px 16px 8px 20px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 20px rgba(24, 15, 20, 0.05);
+  border-radius: 0;
+  padding: 10px 22px;
+  transition: box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+[data-theme='dark'] .mkt-nav {
+  background: rgba(18, 12, 14, 0.9);
+}
+
+.mkt-nav.scrolled {
+  box-shadow: 0 12px 32px rgba(24, 15, 20, 0.12);
+  border-bottom-color: rgba(225, 29, 46, 0.18);
+}
+
+[data-theme='dark'] .mkt-nav.scrolled {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 
 .mkt-nav-inner {
+  max-width: 1150px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -230,7 +250,7 @@ html {
 }
 
 .mkt-section[id] {
-  scroll-margin-top: 86px;
+  scroll-margin-top: 96px;
 }
 
 .mkt-module-card {
@@ -294,14 +314,14 @@ html {
 
 .mkt-mobile-menu {
   max-width: 1150px;
-  margin: 8px auto 0;
+  margin: 8px 16px 0;
   border-radius: 20px;
   padding: 14px 18px;
 }
 
 /* Hero Section */
 .mkt-hero {
-  padding: 64px 0 46px;
+  padding: 102px 0 46px;
 }
 
 .mkt-hero-grid {
@@ -587,7 +607,7 @@ html {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 42px 16px;
+  padding: 96px 16px 42px;
 }
 
 .mkt-auth-box {
@@ -646,6 +666,6 @@ html {
     display: inline-flex;
   }
   .mkt-nav {
-    border-radius: 18px;
+    padding: 10px 16px;
   }
 }

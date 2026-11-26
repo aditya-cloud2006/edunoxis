@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ErrorBoundary } from '@school/ui';
 import { PORTAL_URLS } from './config.js';
@@ -9,7 +9,6 @@ import { LoginPage, SignupPage } from './pages/AuthPages.jsx';
 const SECTIONS = [
   { id: 'services', label: 'Modules' },
   { id: 'solutions', label: 'Solutions' },
-  { id: 'pricing', label: 'Pricing' },
   { id: 'about', label: 'About' },
   { id: 'faq', label: 'FAQ' },
 ];
@@ -52,7 +51,44 @@ function Navbar() {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('');
+  const [scrolled, setScrolled] = useState(false);
   const goToSection = useSectionScroll();
+
+  useEffect(() => {
+    const updateOnScroll = () => {
+      setScrolled(window.scrollY > 12);
+      if (pathname !== '/') {
+        setActiveSection('');
+        return;
+      }
+      if (window.scrollY < 120) {
+        setActiveSection('');
+        return;
+      }
+      const nearBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
+      if (nearBottom) {
+        setActiveSection(SECTIONS[SECTIONS.length - 1].id);
+        return;
+      }
+      let current = '';
+      for (const sec of SECTIONS) {
+        const el = document.getElementById(sec.id);
+        if (el && el.getBoundingClientRect().top <= 160) {
+          current = sec.id;
+        }
+      }
+      setActiveSection(current);
+    };
+
+    updateOnScroll();
+    window.addEventListener('scroll', updateOnScroll, { passive: true });
+    window.addEventListener('resize', updateOnScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateOnScroll);
+      window.removeEventListener('resize', updateOnScroll);
+    };
+  }, [pathname]);
 
   const handleSection = (id) => {
     setActiveSection(id);
@@ -61,7 +97,7 @@ function Navbar() {
 
   return (
     <div className="mkt-nav-wrap">
-      <header className="mkt-nav">
+      <header className={`mkt-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="mkt-nav-inner">
           <Link to="/" className="mkt-logo" onClick={() => { setMenuOpen(false); setActiveSection(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
             <span className="mkt-logo-badge"><BrandIcon /></span>

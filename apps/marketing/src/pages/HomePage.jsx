@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { plans as defaultPlans } from '@school/shared';
-import { Badge, Field, Modal, formatCurrency, getApiBaseUrl, postApiJson, useToast } from '@school/ui';
+import { Badge, Field, Modal, postApiJson, useToast } from '@school/ui';
 import { ModuleIcon } from '../components/Icons.jsx';
 
 const MODULES = [
@@ -371,9 +370,6 @@ export function HomePage() {
   const [modFilter, setModFilter] = useState('All');
   const [selectedModule, setSelectedModule] = useState(null);
   const [roleId, setRoleId] = useState('principal');
-  const [annual, setAnnual] = useState(false);
-  const [estStudents, setEstStudents] = useState(650);
-  const [livePlans, setLivePlans] = useState(defaultPlans);
   const [faqCat, setFaqCat] = useState('All');
   const [faqQuery, setFaqQuery] = useState('');
   const [openFaqMap, setOpenFaqMap] = useState({ [FAQS[0].q]: true });
@@ -381,34 +377,9 @@ export function HomePage() {
   const [submittingLead, setSubmittingLead] = useState(false);
   const [toast, setToast] = useToast();
 
-  useEffect(() => {
-    let mounted = true;
-    fetch(`${getApiBaseUrl()}/public/plans`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!mounted || !Array.isArray(d?.plans) || !d.plans.length) return;
-        setLivePlans(
-          d.plans.map((p) => ({
-            id: p.code || p.id,
-            name: p.name,
-            price: p.priceMonthly,
-            studentLimit: p.studentLimit,
-            features: Array.isArray(p.features) ? p.features : [],
-          }))
-        );
-      })
-      .catch(() => null);
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
   const preview = PREVIEW_TABS[previewKey];
   const activeRole = SOLUTIONS.find((s) => s.id === roleId) || SOLUTIONS[0];
   const filteredModules = MODULES.filter((m) => modFilter === 'All' || m.cat === modFilter);
-
-  const recommendedPlan =
-    livePlans.find((p) => p.studentLimit >= estStudents) || livePlans[livePlans.length - 1];
 
   const filteredFaqs = FAQS.filter((item) => {
     const catOk = faqCat === 'All' || item.cat === faqCat;
@@ -716,82 +687,6 @@ export function HomePage() {
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Pricing */}
-      <section id="pricing" className="mkt-section">
-        <div className="mkt-container">
-          <div className="mkt-section-head center">
-            <h2>Simple, Transparent Pricing</h2>
-            <p className="muted">
-              Every plan includes a 30-day free trial, mobile &amp; web access, and zero hidden setup charges.
-            </p>
-            <div className="mkt-billing-toggle" style={{ marginTop: 10 }}>
-              <button type="button" className={!annual ? 'active' : ''} onClick={() => setAnnual(false)}>
-                Monthly Billing
-              </button>
-              <button type="button" className={annual ? 'active' : ''} onClick={() => setAnnual(true)}>
-                Annual Billing (Save 20%)
-              </button>
-            </div>
-          </div>
-
-          <div className="mkt-slider-wrap">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <b style={{ fontSize: 13.5 }}>Campus Strength Estimator: <span style={{ color: 'var(--red)' }}>{estStudents.toLocaleString('en-IN')} Students</span></b>
-              <span className="badge ok">Recommended: {recommendedPlan?.name}</span>
-            </div>
-            <input
-              type="range"
-              min="100"
-              max="3000"
-              step="50"
-              value={estStudents}
-              onChange={(e) => setEstStudents(Number(e.target.value))}
-              aria-label="Estimated student count"
-            />
-            <div className="row" style={{ justifyContent: 'space-between', marginTop: 4 }}>
-              <small className="muted">100 Students</small>
-              <small className="muted">
-                Est. {formatCurrency(Math.max(5, Math.round(((annual ? recommendedPlan.price * 0.8 : recommendedPlan.price) / Math.max(1, estStudents)))))} / student / mo
-              </small>
-              <small className="muted">3,000+ Students</small>
-            </div>
-          </div>
-
-          <div className="grid g3">
-            {livePlans.map((p) => {
-              const isRecommended = recommendedPlan?.id === p.id;
-              const price = annual ? Math.round(p.price * 0.8) : p.price;
-              return (
-                <div key={p.id} className={`glass-card ${isRecommended ? 'mkt-plan-featured' : ''}`}>
-                  <div className="row">
-                    <h3 className="grow">{p.name}</h3>
-                    {isRecommended && <span className="badge ok">Best Fit</span>}
-                  </div>
-                  <div className="stat" style={{ marginTop: 8 }}>
-                    <div className="v" style={{ color: 'var(--red)' }}>
-                      {formatCurrency(price)}<small style={{ fontSize: 13, fontWeight: 500 }}> /month</small>
-                    </div>
-                  </div>
-                  <p className="muted" style={{ marginTop: 4 }}>
-                    Up to {p.studentLimit.toLocaleString('en-IN')} students{annual ? ' · billed annually' : ''}
-                  </p>
-                  <ul className="mkt-feature-list" style={{ marginBottom: 22 }}>
-                    {p.features.map((f) => <li key={f}>{f}</li>)}
-                  </ul>
-                  <Link
-                    to={`/signup?plan=${encodeURIComponent(p.name)}`}
-                    className={`btn ${isRecommended ? '' : 'ghost'}`}
-                    style={{ width: '100%' }}
-                  >
-                    Start {p.name} Trial
-                  </Link>
-                </div>
-              );
-            })}
           </div>
         </div>
       </section>

@@ -743,7 +743,7 @@ export function SignupPage() {
               <Field label="Select Plan (30-Day Free Trial)">
                 <select value={instForm.plan} onChange={(e) => setInstForm({ ...instForm, plan: e.target.value })}>
                   {plans.map((p) => (
-                    <option key={p.id} value={p.name}>{p.name} — ₹{p.price.toLocaleString('en-IN')}/mo (up to {p.studentLimit} students)</option>
+                    <option key={p.id} value={p.name}>{p.name} (up to {p.studentLimit.toLocaleString('en-IN')} students)</option>
                   ))}
                 </select>
               </Field>
