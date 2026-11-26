@@ -324,8 +324,9 @@ export function createPortalClient({
 }
 
 export async function postApiJson(path, payload, apiBase) {
+  const normalizedPath = path.startsWith('/public/') ? `/api/v1${path}` : path;
   const client = createPortalClient({ baseUrl: apiBase || getApiBaseUrl() });
-  return client.post(path, payload, { skipAuth: true });
+  return client.post(normalizedPath, payload, { skipAuth: true });
 }
 
 export function buildSsoLaunchUrl(portalUrl, payload) {

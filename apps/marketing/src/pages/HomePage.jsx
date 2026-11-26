@@ -408,19 +408,19 @@ export function HomePage() {
     }
     setSubmittingLead(true);
     try {
-      await postApiJson('/public/leads', {
+      await postApiJson('/api/v1/public/leads', {
         name: contact.name.trim(),
         schoolName: contact.school.trim() || undefined,
         phone: contact.phone.trim(),
         message: contact.message.trim() || undefined,
       });
-    } catch {
-      // Offline demo fallback
+      setContact({ name: '', school: '', phone: '', message: '' });
+      setToast('Thank you! Your demo walkthrough request has been saved.');
+    } catch (err) {
+      setToast(err?.message || 'Could not submit request right now. Please try again.');
     } finally {
       setSubmittingLead(false);
     }
-    setContact({ name: '', school: '', phone: '', message: '' });
-    setToast('Thank you! Your demo walkthrough request has been saved.');
   };
 
   return (

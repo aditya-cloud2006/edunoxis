@@ -9,7 +9,6 @@
     "build:single": "vite build --mode single"
   },
   "dependencies": {
-    "@school/shared": "*",
     "@school/ui": "*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
