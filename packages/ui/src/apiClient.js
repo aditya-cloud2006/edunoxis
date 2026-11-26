@@ -36,7 +36,7 @@ export function getPortalStorageKey(portal = 'default') {
 
 const memorySessions = new Map();
 
-export function readStoredSession(tokenKey = 'school_erp_token') {
+export function readStoredSession(tokenKey = 'edunoxis_session_default') {
   if (memorySessions.has(tokenKey)) return memorySessions.get(tokenKey);
   if (typeof window === 'undefined') return null;
   for (const store of [window.sessionStorage, window.localStorage]) {
@@ -180,7 +180,7 @@ function buildQuery(query) {
 }
 
 export function createPortalClient({
-  tokenKey = 'school_erp_token',
+  tokenKey = 'edunoxis_session_default',
   baseUrl,
   timeoutMs = 15_000,
   onUnauthorized,
@@ -335,7 +335,7 @@ export function buildSsoLaunchUrl(portalUrl, payload) {
   return `${cleanUrl}#sso=${encodeURIComponent(encoded)}`;
 }
 
-export function consumeSsoLaunchHash(tokenStorageKey = 'school_erp_token') {
+export function consumeSsoLaunchHash(tokenStorageKey = 'edunoxis_session_default') {
   if (typeof window === 'undefined') return null;
   const hash = window.location.hash || '';
   if (!hash.startsWith('#sso=')) return null;
