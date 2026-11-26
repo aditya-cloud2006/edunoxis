@@ -31,5 +31,8 @@
     "build:api": "npm run build -w @school/api",
     "test:api": "npm run test -w @school/api",
     "build:demo": "npm run build:single -w @school/marketing && npm run build:single -w @school/student && npm run build:single -w @school/school-admin && npm run build:single -w @school/teacher && npm run build:single -w @school/super-admin && npm run build:single -w @school/web"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
   }
 }

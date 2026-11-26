@@ -12,7 +12,7 @@ import {
 } from '@school/ui';
 import { PortalAuthProvider, usePortalAuth } from '@school/store';
 import { Attendance, Classes, Dashboard, Fees, Staff, Students } from './SchoolCorePages.jsx';
-import { HelpDesk, Homework, Leaves, Notices, Reports, Results, Settings, Transport } from './SchoolOpsPages.jsx';
+import { HelpDesk, Homework, Leaves, Library, Notices, Reports, Results, Settings, Transport } from './SchoolOpsPages.jsx';
 
 const STAFF_ROLES = new Set(['PRINCIPAL', 'ACCOUNTANT', 'CLERK', 'LIBRARIAN']);
 

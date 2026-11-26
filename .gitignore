@@ -39,3 +39,9 @@ Thumbs.db
 *.iml
 .idea/
 **/.idea/
+
+# Playwright & Backups
+test-results/
+playwright-report/
+backups/
+*.dump

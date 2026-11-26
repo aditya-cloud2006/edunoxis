@@ -1,49 +1,22 @@
-# Edunoxis — Production Readiness Audit & Hardening (26 Nov 2026)
+# Edunoxis — Production Readiness Status (Phase 2 Complete)
 
-## Verdict
-**Before:** NOT production-ready. **After this patch:** the *backend/API + infra* is production-grade and tested. The *frontends are still demo (mock/localStorage data)* and must be wired to the API — that is the one big remaining task.
+## Architecture Summary
+Edunoxis is a multi-tenant school management SaaS platform with strict `schoolId` tenant isolation, RBAC enforcement, Redis-backed rate limits/OTP/session caches, S3/R2 presigned uploads, BullMQ background SMS dispatch, Prometheus telemetry (`/metrics`), and Sentry error capture.
 
-## What was wrong (all reproduced live against a real Postgres)
-| # | Problem | Fix |
-|---|---|---|
-| 1 | Student "pay" endpoint marked fee fully paid with no payment | Removed; Razorpay order -> verify (HMAC) -> webhook; payment ledger (`FeePayment`), row-locked, idempotent |
-| 2 | Hardcoded default passwords (`admin@123`, `super@123`) for new schools / seed | Random one-time passwords, `mustChangePassword` gate, strong policy (10+ chars) |
-| 3 | JWT never revocable; disabled/suspended users kept access | `tokenVersion` claim, logout-all, change-password revokes, school suspend invalidates cache |
-| 4 | No lockout / weak OTP (`1234` allowed anywhere, non-atomic attempts) | Lockout, OTP cooldown + atomic attempts, demo OTP impossible in production, Redis required in prod |
-| 5 | Migration drift (googleId/avatarUrl missing in migrations — fresh DB crashed) | New migrations; drift check = 0 on fresh DB |
-| 6 | Racy counters (receipt/admission numbers), duplicate invoices, dates as free text | `Counter` table (atomic upsert), unique `(school,student,month)`, ISO dates |
-| 7 | Unbounded lists, no RBAC matrix, deletes that orphan payments | Pagination everywhere, RBAC matrix, FK `Restrict` |
-| 8 | No prod config validation, CORS errors = 500, wrong proxy trust | Fail-fast env validation, safe CORS, `TRUST_PROXY_HOPS`, request-id + JSON logs |
-| 9 | Self-signup abuse, super admin open to internet | Per-IP daily cap, `SIGNUP_ENABLED`, `SUPER_ADMIN_IP_ALLOWLIST` |
+### Portals & Applications
+- **API (`apps/api`, port `4000`)**: Express + TypeScript + Prisma 6 + Postgres 16 + Redis 7.
+- **Marketing (`apps/marketing`, port `5177`)**: Public marketing showcase, guided demo requests (`POST /api/v1/public/leads`), Institution Trial Signup (`signupEnabled` gated), User Activation (`POST /api/v1/public/auth/activate-user`), and SSO Login launcher.
+- **Super Admin Console (`apps/super-admin`, port `5175`)**: Platform owner control plane (IP-allowlisted), dashboard revenue trends, tenant onboarding with one-time generated Principal credentials, plan edits, SaaS billing, leads, and security audit logs.
+- **School Admin Console (`apps/school-admin`, port `5174`)**: Role-scoped institutional ERP (`PRINCIPAL`, `ACCOUNTANT`, `CLERK`, `LIBRARIAN`) with forced password-change gate, staff management, paginated student directory & soft deactivation, classes/allocations/timetable, attendance register, fee invoices + atomic receipt ledger, exam results overview, assignments, notices/events, leaves, transport, library desk, helpdesk, replica-backed reports + CSV exports.
+- **Teacher Portal (`apps/teacher`, port `5176`)**: Strictly scoped to allocated classes and subjects (`CLASS_FORBIDDEN` / `SUBJECT_FORBIDDEN` enforced by backend), daily attendance + history, subject marks entry, homework & submission roster, student diary notes, timetable, and leaves.
+- **Student & Parent Portal (`apps/student`, port `5173`) & Mobile Web (`apps/web`, port `5178`)**: Guardian OTP / Google login, sibling switcher (`POST /api/v1/student/children/switch`), zero fee figures on Home overview, explicit Fees screen with Razorpay Checkout (`order -> verify -> webhook`), attendance log, homework completion, report cards, diary, leaves, transport, library, events, and helpdesk.
+- **Mobile App (`apps/mobile`)**: Flutter app (`com.schoolerp.parent`) wired to production `API_URL` (`--dart-define=API_URL=...`), `flutter_secure_storage`, `razorpay_flutter` checkout, and `usesCleartextTraffic="false"` in release manifest.
 
-Tenant isolation (`schoolId` on every query) was already sound and is covered by tests.
-
-## Scale design: "only pay for infra, don't rewrite code"
-Stateless API (JWT + Redis) -> add replicas / `CLUSTER_WORKERS`. Rate limits, OTP, caches, locks live in Redis (shared). Everything else is configuration:
-
-| Load | What you change (no code) |
-|---|---|
-| Up to ~50k users | 1-2 API containers, 1 Postgres (4 vCPU), 1 Redis |
-| 50k - 500k | More API replicas, **PgBouncer**, managed Postgres + 1-2 **read replicas**, bigger Redis |
-| 500k+ | Bigger Postgres, more replicas, CDN in front, S3 for uploads |
-
-Connection budget: `replicas x CLUSTER_WORKERS x DB_POOL_MAX` must stay below Postgres/PgBouncer limits.
-**Honest note:** "zero code change forever" doesn't exist. At multi-million users expect *planned* work: partitioning `Attendance` by month, a job queue (SMS/push/report cards), read-replica routing for reports. The schema/indexes already make these additive, not rewrites.
-
-## Verified
-- `tsc` clean, `npm run build` OK; 6 unit + 31 integration tests pass (real Postgres + Redis): RBAC matrix, tenant isolation, payment/webhook flow, token revocation, lockout, sibling switch, pagination bounds, maintenance job, prod-config validator.
-- All 4 migrations apply on an empty DB; schema-vs-DB drift = 0.
-
-## Deploy
-1. `cp .env.production.example .env.production` and fill every value (API refuses to boot with placeholders).
-2. `docker compose -f docker-compose.prod.yml --env-file .env.production run --rm migrate`
-3. `docker compose -f docker-compose.prod.yml --env-file .env.production up -d`
-4. Create owner account once: `SEED_SUPER_EMAIL=... SEED_SUPER_PASSWORD=... npm run seed -w @school/api`
-5. TLS (Cloudflare / certbot) in front of nginx; set `TRUST_PROXY_HOPS` accordingly.
-
-## Still TODO before real launch (not done in this patch)
-1. **Wire frontends to the API** (4 web apps + Flutter): they use mock data/localStorage; remove bundled demo credentials & offline-fallback logins (e.g. `school-admin/App.jsx` falls back to local password match when API is down — a security hole in production). Use `@school/store` -> API client with pagination.
-2. Flutter: disable cleartext traffic, set production `API_URL`, release signing.
-3. File uploads -> S3 + signed URLs (not built). SMS/push provider + queue.
-4. Backups (PITR), monitoring/alerts (logs are JSON, ready for Loki/Datadog), load test with k6 before go-live.
-5. External penetration test + privacy review (student data / DPDP Act).
+## Scale & Infrastructure Checklist
+- Run `npm run prisma:deploy -w @school/api` on every deploy.
+- Point `DATABASE_URL` at PgBouncer / primary Postgres and optionally set `DATABASE_REPLICA_URL` for heavy `/school/reports/*` queries.
+- Supply `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_ENDPOINT` for R2/MinIO) to enable presigned document/image uploads.
+- Supply `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` for online parent fee collection.
+- Supply `SMS_WEBHOOK_URL` so OTP & alert jobs dispatched by the BullMQ `sms-notifications` worker deliver real SMS messages.
+- Protect `/metrics` in production via `METRICS_TOKEN` Bearer/header authentication or `SUPER_ADMIN_IP_ALLOWLIST`.
+- Schedule daily `scripts/backup-postgres.sh` plus Managed Postgres WAL/PITR; run periodic restore drills per `docs/BACKUP_AND_RESTORE.md`.
