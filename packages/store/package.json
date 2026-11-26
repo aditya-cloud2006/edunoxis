@@ -5,7 +5,8 @@
   "type": "module",
   "main": "src/ErpContext.jsx",
   "dependencies": {
-    "@school/shared": "*"
+    "@school/ui": "*",
+    "@tanstack/react-query": "^5.0.0"
   },
   "peerDependencies": {
     "react": "^18.3.1"

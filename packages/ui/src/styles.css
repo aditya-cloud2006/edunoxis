@@ -300,3 +300,40 @@ tbody tr:hover { background: var(--red-soft); }
   .overlay { position: static; background: none; padding: 0; backdrop-filter: none; }
   .modal { max-width: none; max-height: none; border: none; }
 }
+
+/* API Loading / Error / Empty / Pagination / Secret helpers */
+@keyframes pulse-bg {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+.skeleton {
+  border-radius: 8px;
+  background: var(--border);
+  animation: pulse-bg 1.3s ease-in-out infinite;
+}
+.error-card {
+  border-left: 4px solid var(--red) !important;
+}
+.empty-state {
+  text-align: center;
+  padding: 28px 18px !important;
+}
+.pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.secret-box {
+  border: 1px solid var(--red) !important;
+  background: var(--panel2) !important;
+}
+.banner-warn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(225, 29, 46, 0.12);
+  color: var(--red);
+  font-weight: 600;
+}
