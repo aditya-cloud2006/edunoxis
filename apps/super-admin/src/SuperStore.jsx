@@ -1,125 +1,96 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { payments as seedPayments, plans as seedPlans, schools as seedSchools } from '@school/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePortalAuth } from '@school/store';
 
-const STORAGE_KEY = 'school_erp_super_v1';
-const TODAY_LABEL = '25 Nov 2026';
+export function useSuperDashboard() {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'dashboard'],
+    queryFn: () => client.get('/api/v1/super/dashboard'),
+  });
+}
 
-function buildInitialState() {
+export function useSuperSchools({ page = 1, q = '', status = '' } = {}) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'schools', { page, q, status }],
+    queryFn: () => client.get('/api/v1/super/schools', { query: { page, limit: 25, q: q || undefined, status: status || undefined } }),
+  });
+}
+
+export function useSuperPlans() {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'plans'],
+    queryFn: () => client.get('/api/v1/super/plans'),
+  });
+}
+
+export function useSuperPayments({ page = 1, status = '' } = {}) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'payments', { page, status }],
+    queryFn: () => client.get('/api/v1/super/payments', { query: { page, limit: 25, status: status || undefined } }),
+  });
+}
+
+export function useSuperLeads({ page = 1 } = {}) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'leads', { page }],
+    queryFn: () => client.get('/api/v1/super/leads', { query: { page, limit: 25 } }),
+  });
+}
+
+export function useSuperAuditLogs({ page = 1, schoolId = '' } = {}) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['super', 'audit-logs', { page, schoolId }],
+    queryFn: () => client.get('/api/v1/super/audit-logs', { query: { page, limit: 50, schoolId: schoolId || undefined } }),
+  });
+}
+
+export function useSuperMutations() {
+  const { client } = usePortalAuth();
+  const qc = useQueryClient();
+
+  const invalidateAll = () => qc.invalidateQueries({ queryKey: ['super'] });
+
+  const createSchool = useMutation({
+    mutationFn: (payload) => client.post('/api/v1/super/schools', payload),
+    onSuccess: invalidateAll,
+  });
+
+  const updateSchool = useMutation({
+    mutationFn: ({ id, ...payload }) => client.patch(`/api/v1/super/schools/${id}`, payload),
+    onSuccess: invalidateAll,
+  });
+
+  const toggleSchoolStatus = useMutation({
+    mutationFn: (id) => client.post(`/api/v1/super/schools/${id}/toggle-status`, {}),
+    onSuccess: invalidateAll,
+  });
+
+  const updatePlan = useMutation({
+    mutationFn: ({ id, ...payload }) => client.patch(`/api/v1/super/plans/${id}`, payload),
+    onSuccess: invalidateAll,
+  });
+
+  const createInvoice = useMutation({
+    mutationFn: (payload) => client.post('/api/v1/super/payments', payload),
+    onSuccess: invalidateAll,
+  });
+
+  const markInvoicePaid = useMutation({
+    mutationFn: (id) => client.post(`/api/v1/super/payments/${id}/mark-paid`, {}),
+    onSuccess: invalidateAll,
+  });
+
   return {
-    schools: seedSchools,
-    plans: seedPlans,
-    payments: seedPayments,
+    createSchool,
+    updateSchool,
+    toggleSchoolStatus,
+    updatePlan,
+    createInvoice,
+    markInvoicePaid,
   };
-}
-
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return buildInitialState();
-    return { ...buildInitialState(), ...JSON.parse(raw) };
-  } catch {
-    return buildInitialState();
-  }
-}
-
-const SuperContext = createContext(null);
-
-/**
- * Isolated state store for the Super Admin SaaS Control Plane.
- */
-export function SuperProvider({ children }) {
-  const [state, setState] = useState(loadState);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {}
-  }, [state]);
-
-  const value = useMemo(() => {
-    const actions = {
-      resetDemoData: () => setState(buildInitialState()),
-
-      addSchool: (school) =>
-        setState((s) => {
-          const newSchool = {
-            id: Date.now(),
-            name: school.name.trim(),
-            city: school.city?.trim() || '-',
-            plan: school.plan || 'Standard',
-            adminEmail: school.admin?.trim() || '',
-            students: Math.max(0, Number(school.students) || 0),
-            status: school.status || 'Trial',
-            expiry: school.expiry || '25 Dec 2026',
-          };
-          const planObj = s.plans.find((p) => p.name === newSchool.plan);
-          const nextPayments = planObj
-            ? [
-                {
-                  id: `INV-${1043 + s.payments.length}`,
-                  school: newSchool.name,
-                  plan: newSchool.plan,
-                  amount: planObj.price,
-                  date: TODAY_LABEL,
-                  status: newSchool.status === 'Active' ? 'Paid' : 'Overdue',
-                },
-                ...s.payments,
-              ]
-            : s.payments;
-          return { ...s, schools: [newSchool, ...s.schools], payments: nextPayments };
-        }),
-
-      updateSchool: (id, patch) =>
-        setState((s) => ({
-          ...s,
-          schools: s.schools.map((x) => (x.id === id ? { ...x, ...patch } : x)),
-        })),
-
-      toggleSchoolStatus: (id) =>
-        setState((s) => ({
-          ...s,
-          schools: s.schools.map((x) =>
-            x.id === id ? { ...x, status: x.status === 'Active' ? 'Expired' : 'Active' } : x
-          ),
-        })),
-
-      updatePlan: (id, patch) =>
-        setState((s) => ({
-          ...s,
-          plans: s.plans.map((p) => (p.id === id ? { ...p, ...patch } : p)),
-        })),
-
-      markInvoicePaid: (id) =>
-        setState((s) => ({
-          ...s,
-          payments: s.payments.map((p) => (p.id === id ? { ...p, status: 'Paid', date: TODAY_LABEL } : p)),
-        })),
-
-      addInvoice: ({ school, plan, amount, status }) =>
-        setState((s) => ({
-          ...s,
-          payments: [
-            {
-              id: `INV-${1043 + s.payments.length}`,
-              school,
-              plan,
-              amount: Math.max(0, Number(amount) || 0),
-              date: TODAY_LABEL,
-              status: status || 'Paid',
-            },
-            ...s.payments,
-          ],
-        })),
-    };
-
-    return { ...state, actions };
-  }, [state]);
-
-  return <SuperContext.Provider value={value}>{children}</SuperContext.Provider>;
-}
-
-export function useSuper() {
-  const ctx = useContext(SuperContext);
-  if (!ctx) throw new Error('useSuper must be used inside SuperProvider');
-  return ctx;
 }

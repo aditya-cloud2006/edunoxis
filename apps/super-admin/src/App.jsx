@@ -1,180 +1,198 @@
 import { useState } from 'react';
-import { Link, Route, Routes } from 'react-router-dom';
-import { AdminLayout, Card, ConfirmModal, ErrorBoundary, Field, GoogleSignInButton, ThemeToggle, postApiJson, useToast } from '@school/ui';
-import { SuperProvider, useSuper } from './SuperStore.jsx';
-import { Payments, Plans, Schools, SuperDashboard } from './SuperPages.jsx';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import {
+  AdminLayout,
+  Card,
+  ChangePasswordCard,
+  ErrorBoundary,
+  Field,
+  GoogleSignInButton,
+  LoadingState,
+  ThemeToggle,
+} from '@school/ui';
+import { PortalAuthProvider, usePortalAuth } from '@school/store';
+import {
+  SuperAuditLogs,
+  SuperDashboard,
+  SuperLeads,
+  SuperPayments,
+  SuperPlans,
+  SuperSchools,
+} from './SuperPages.jsx';
 
-const AUTH_KEY = 'super_admin_authed';
-
-const superNav = [
-  { to: '', label: 'Dashboard', icon: '▣' },
-  { to: 'schools', label: 'Schools', icon: '⌂' },
-  { to: 'plans', label: 'Plans', icon: '★' },
-  { to: 'payments', label: 'Payments', icon: '₹' },
+const NAV = [
+  { to: '', label: 'Dashboard', icon: '📊' },
+  { to: 'schools', label: 'Institutions', icon: '🏫' },
+  { to: 'plans', label: 'Plans', icon: '📦' },
+  { to: 'payments', label: 'Billing', icon: '💳' },
+  { to: 'leads', label: 'Demo Leads', icon: '📩' },
+  { to: 'audit', label: 'Audit Logs', icon: '🛡️' },
 ];
 
-function SuperLogin({ onLogin }) {
-  const [email, setEmail] = useState('superadmin@schoolerp.io');
-  const [password, setPassword] = useState('super@123');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+function SuperLogin() {
+  const { client, authConfig, authError, setAuthenticatedSession } = usePortalAuth();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
+  const [error, setError] = useState(authError || '');
+  const [loading, setLoading] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
-    setErr('');
-    setBusy(true);
+    setError('');
+    setLoading(true);
     try {
-      const data = await postApiJson('/public/auth/login/super', {
-        username: email.trim(),
-        password,
-      });
-      try { if (data.token) localStorage.setItem('school_erp_super_token', data.token); } catch {}
-      setBusy(false);
-      onLogin();
-      return;
-    } catch (apiErr) {
-      if (apiErr.status) {
-        setErr(apiErr.message);
-        setBusy(false);
-        return;
+      const data = await client.post(
+        '/api/v1/public/auth/login/super',
+        { username: username.trim(), password },
+        { skipAuth: true }
+      );
+      setAuthenticatedSession(data, remember);
+    } catch (err) {
+      if (err?.code === 'IP_NOT_ALLOWED') {
+        setError('Super Admin access is restricted to allowlisted IPs. Connect from the allowed network.');
+      } else {
+        setError(err?.message || 'Sign-in failed.');
       }
-    }
-
-    setBusy(false);
-    if (email.trim().toLowerCase() !== 'superadmin@schoolerp.io' || password !== 'super@123') {
-      setErr('Invalid credentials. Demo: superadmin@schoolerp.io / super@123');
-      return;
-    }
-    onLogin();
-  };
-
-  const handleGoogleSignIn = async (idToken) => {
-    setErr('');
-    setBusy(true);
-    try {
-      const data = await postApiJson('/public/auth/google', { idToken, portal: 'super' });
-      try { if (data.token) localStorage.setItem('school_erp_super_token', data.token); } catch {}
-      onLogin();
-    } catch (apiErr) {
-      setErr(apiErr.status ? apiErr.message : 'Unable to reach backend API for Google verification');
     } finally {
-      setBusy(false);
+      setLoading(false);
+    }
+  };
+
+  const handleGoogle = async (idToken) => {
+    setError('');
+    setLoading(true);
+    try {
+      const data = await client.post(
+        '/api/v1/public/auth/google',
+        { idToken, portal: 'super' },
+        { skipAuth: true }
+      );
+      setAuthenticatedSession(data, remember);
+    } catch (err) {
+      setError(err?.message || 'Google Sign-In failed.');
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
     <div className="landing">
-      <div style={{ alignSelf: 'flex-end' }}><ThemeToggle /></div>
-      <Card>
-        <form onSubmit={submit} style={{ width: 'min(360px, 80vw)', textAlign: 'left' }}>
-          <h2 style={{ marginBottom: 4 }}>
-            Super Admin <span style={{ color: 'var(--red)' }}>Console</span>
-          </h2>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Isolated SaaS control plane. Sign in to manage schools, plans, and billing.
-          </p>
-          <Field label="Admin Email">
-            <input type="email" required value={email} onChange={(e) => { setEmail(e.target.value); setErr(''); }} />
+      <div style={{ position: 'fixed', top: 16, right: 16 }}>
+        <ThemeToggle />
+      </div>
+      <Card style={{ maxWidth: 420, width: '100%', textAlign: 'left', padding: 28 }}>
+        <div className="brand" style={{ padding: 0, marginBottom: 14 }}>
+          <div><span className="dot" />Edunoxis Platform</div>
+          <small>Super Admin Control Plane</small>
+        </div>
+        <h2 style={{ margin: '0 0 6px' }}>Platform Sign In</h2>
+        <p className="muted" style={{ margin: '0 0 18px', fontSize: 13 }}>
+          Authorized platform operators only.
+        </p>
+        <form onSubmit={submit}>
+          <Field label="Operator Username or Email">
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="owner@edunoxis.in"
+              autoComplete="username"
+              required
+            />
           </Field>
-          <Field label="Password" error={err}>
-            <input type="password" required value={password} onChange={(e) => { setPassword(e.target.value); setErr(''); }} />
+          <Field label="Password">
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
           </Field>
-          <button type="submit" className="btn" disabled={busy} style={{ width: '100%' }}>
-            {busy ? 'Signing in...' : 'Sign In to Control Plane'}
+          <label className="row" style={{ gap: 8, fontSize: 13, marginBottom: 12, cursor: 'pointer' }}>
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ width: 'auto' }} />
+            <span>Keep signed in on this browser</span>
+          </label>
+          {error && <div className="error-text" style={{ marginBottom: 10 }}>{error}</div>}
+          <button type="submit" className="btn" disabled={loading} style={{ width: '100%' }}>
+            {loading ? 'Signing in…' : 'Sign In to Platform'}
           </button>
-
-          <GoogleSignInButton
-            text="signin_with"
-            label="Sign in with Google (Owner)"
-            disabled={busy}
-            onCredential={handleGoogleSignIn}
-            onError={(msg) => setErr(msg)}
-          />
         </form>
+        {authConfig?.googleEnabled && (
+          <div style={{ marginTop: 14 }}>
+            <GoogleSignInButton onCredential={handleGoogle} onError={(msg) => setError(msg)} disabled={loading} />
+          </div>
+        )}
       </Card>
     </div>
   );
 }
 
-function SuperShell() {
-  const { actions } = useSuper();
-  const [authed, setAuthed] = useState(() => {
-    try { return localStorage.getItem(AUTH_KEY) === '1'; } catch { return false; }
-  });
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [toast, setToast] = useToast();
+function SuperPortalGate() {
+  const { status, user, client, setAuthenticatedSession, logout } = usePortalAuth();
 
-  const login = () => {
-    try { localStorage.setItem(AUTH_KEY, '1'); } catch {}
-    setAuthed(true);
-  };
-  const logout = () => {
-    try { localStorage.removeItem(AUTH_KEY); } catch {}
-    setAuthed(false);
-  };
-
-  if (!authed) return <SuperLogin onLogin={login} />;
-
-  return (
-    <>
-      <AdminLayout
-        brand="Edunoxis"
-        sub="Super Admin Console"
-        nav={superNav}
-        base=""
-        user="SA"
-        backTo={null}
+  if (status === 'checking') {
+    return (
+      <div className="landing">
+        <LoadingState label="Verifying operator session…" rows={3} />
+      </div>
+    );
+  }
+  if (status === 'unauthenticated') return <SuperLogin />;
+  if (status === 'password_change_required') {
+    return (
+      <ChangePasswordCard
+        client={client}
         onLogout={logout}
-        footerAction={
-          <button type="button" className="btn ghost sm" onClick={() => setConfirmReset(true)}>
-            ↺ Reset Demo Data
-          </button>
-        }
+        onChanged={(res) => setAuthenticatedSession({ token: res.token, user: { ...user, mustChangePassword: false } }, false)}
       />
-      {confirmReset && (
-        <ConfirmModal
-          title="Reset Super Admin Data"
-          message="Restore all schools, plans, and subscription invoices back to initial demo data?"
-          confirmLabel="Reset"
-          onConfirm={() => {
-            actions.resetDemoData();
-            setConfirmReset(false);
-            setToast('Super Admin demo data restored');
-          }}
-          onClose={() => setConfirmReset(false)}
-        />
-      )}
-      {toast}
-    </>
-  );
-}
+    );
+  }
+  if (user?.role !== 'SUPER_ADMIN') {
+    return (
+      <div className="landing">
+        <Card style={{ maxWidth: 420 }}>
+          <h3>Super Admin Access Required</h3>
+          <p className="muted">This account ({user?.role}) is not a platform operator.</p>
+          <button type="button" className="btn" onClick={logout}>Sign Out</button>
+        </Card>
+      </div>
+    );
+  }
 
-function NotFound() {
   return (
-    <div className="landing">
-      <Card style={{ maxWidth: 420, textAlign: 'left' }}>
-        <h2>Page Not Found</h2>
-        <p className="muted">The requested route does not exist in the Super Admin Console.</p>
-        <Link className="btn" to="/">Return to Dashboard</Link>
-      </Card>
-    </div>
+    <Routes>
+      <Route
+        element={
+          <AdminLayout
+            brand="Edunoxis"
+            sub="Super Admin"
+            nav={NAV}
+            base=""
+            user={user?.name?.slice(0, 2).toUpperCase() || 'SA'}
+            onLogout={logout}
+            backTo=""
+          />
+        }
+      >
+        <Route index element={<SuperDashboard />} />
+        <Route path="schools" element={<SuperSchools />} />
+        <Route path="plans" element={<SuperPlans />} />
+        <Route path="payments" element={<SuperPayments />} />
+        <Route path="leads" element={<SuperLeads />} />
+        <Route path="audit" element={<SuperAuditLogs />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
   );
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <SuperProvider>
-        <Routes>
-          <Route path="/" element={<SuperShell />}>
-            <Route index element={<SuperDashboard />} />
-            <Route path="schools" element={<Schools />} />
-            <Route path="plans" element={<Plans />} />
-            <Route path="payments" element={<Payments />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </SuperProvider>
+      <PortalAuthProvider portalKey="super">
+        <SuperPortalGate />
+      </PortalAuthProvider>
     </ErrorBoundary>
   );
 }

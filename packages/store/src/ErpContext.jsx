@@ -88,7 +88,10 @@ function PortalAuthInner({ portalKey, children }) {
     }
     try {
       const data = await client.get('/api/v1/public/auth/me');
-      return applySession({ token: existing.token, user: data.user, school: data.school || existing.school }, false);
+      return applySession(
+        { token: existing.token, user: data.user, school: data.user?.school || data.school || existing.school },
+        false
+      );
     } catch (err) {
       if (err?.status === 401 || err?.code === 'TOKEN_REVOKED' || err?.status === 403) {
         if (err?.code === 'PASSWORD_CHANGE_REQUIRED') {
@@ -123,7 +126,7 @@ function PortalAuthInner({ portalKey, children }) {
   const logout = useCallback(async () => {
     try {
       if (readStoredSession(storageKey)?.token) {
-        await client.post('/api/v1/public/auth/logout', {});
+        await client.post('/api/v1/public/auth/logout-all', {});
       }
     } catch {
       // Clear local session even if server revoke failed
