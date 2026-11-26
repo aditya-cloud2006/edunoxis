@@ -1,0 +1,35 @@
+# LOCAL DEVELOPMENT ONLY. Everything is bound to 127.0.0.1 and uses throw-away passwords.
+# Production uses docker-compose.prod.yml (or your cloud's managed Postgres/Redis) - see PRODUCTION_READINESS.md.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-schoolerp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-schoolerp_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-school_erp}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - school_erp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-schoolerp} -d ${POSTGRES_DB:-school_erp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --save ""
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  school_erp_pgdata:

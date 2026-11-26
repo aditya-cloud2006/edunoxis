@@ -1,0 +1,13 @@
+{
+  "name": "@school/store",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/ErpContext.jsx",
+  "dependencies": {
+    "@school/shared": "*"
+  },
+  "peerDependencies": {
+    "react": "^18.3.1"
+  }
+}

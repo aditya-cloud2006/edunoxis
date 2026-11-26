@@ -1,0 +1,522 @@
+/**
+ * Integration tests against a REAL PostgreSQL + Redis (no mocks for the data layer).
+ * Needs: TEST_DATABASE_URL (migrated empty-ish DB) and TEST_REDIS_URL.  Run:  npm run test:integration -w @school/api
+ */
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgresql://postgres@localhost:5439/school_erp_test';
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://localhost:6389';
+process.env.JWT_SECRET = 'integration-test-secret-integration-test-secret';
+process.env.BCRYPT_ROUNDS = '8';
+process.env.ALLOW_DEMO_OTP = 'true';
+process.env.SMS_WEBHOOK_URL = '';
+process.env.RAZORPAY_KEY_ID = 'rzp_test_key';
+process.env.RAZORPAY_KEY_SECRET = 'rzp_secret_for_tests_only';
+process.env.RAZORPAY_WEBHOOK_SECRET = 'rzp_webhook_secret_for_tests';
+process.env.LOG_LEVEL = 'silent';
+process.env.TRUST_PROXY_HOPS = '0';
+
+const { prisma } = await import('../src/lib/prisma.js');
+const { createApp } = await import('../src/app.js');
+const { connectRedisQuick, getRedis, disconnectRedis } = await import('../src/lib/redis.js');
+const { hashPassword } = await import('../src/lib/security.js');
+const { runMaintenance } = await import('../src/lib/maintenance.js');
+const { assertProductionConfig } = await import('../src/config/env.js');
+
+const PW = 'Pass@12345678';
+const run = crypto.randomBytes(3).toString('hex');
+const codeA = `TA${run}`.toUpperCase();
+const codeB = `TB${run}`.toUpperCase();
+
+let base = '';
+let server: import('node:http').Server;
+const realFetch = globalThis.fetch;
+const gatewayOrders: { id: string; amount: number }[] = [];
+
+async function api(method: string, path: string, body?: unknown, token?: string, headers: Record<string, string> = {}) {
+  const res = await realFetch(base + path, {
+    method,
+    headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = text; }
+  return { status: res.status, body: json };
+}
+
+const login = async (schoolCode: string, username: string, password = PW, kind: 'institution' | 'teacher' = 'institution') => {
+  const r = await api('POST', `/api/v1/public/auth/login/${kind}`, { schoolCode, username, password });
+  assert.equal(r.status, 200, `login ${username}: ${JSON.stringify(r.body)}`);
+  return r.body.token as string;
+};
+
+const F: Record<string, any> = {};
+
+async function mkSchool(code: string, suffix: string) {
+  const plan = await prisma.plan.upsert({ where: { code: 'standard' }, create: { code: 'standard', name: 'Standard', priceMonthly: 9999, studentLimit: 1000, features: [] }, update: {} });
+  const school = await prisma.school.create({ data: { code, name: `School ${suffix}`, city: 'X', planId: plan.id, status: 'ACTIVE', expiryDate: new Date(Date.now() + 365 * 864e5) } });
+  const hash = await hashPassword(PW);
+  const mk = (role: any, username: string, extra: object = {}) => prisma.user.create({ data: { schoolId: school.id, role, name: username, username, passwordHash: hash, ...extra } });
+  const [principal, accountant, clerk, teacher, librarian] = await Promise.all([mk('PRINCIPAL', 'principal'), mk('ACCOUNTANT', 'accounts'), mk('CLERK', 'office'), mk('TEACHER', 't.one', { subject: 'Maths' }), mk('LIBRARIAN', 'library')]);
+  const cls = await prisma.classSection.create({ data: { schoolId: school.id, name: '5-A', classTeacherId: teacher.id } });
+  await prisma.subjectAllocation.create({ data: { schoolId: school.id, classId: cls.id, subject: 'Maths', teacherId: teacher.id } });
+  return { school, principal, accountant, clerk, teacher, librarian, cls };
+}
+
+before(async () => {
+  assert.ok(await connectRedisQuick(3000), 'Redis must be reachable for tests');
+  await getRedis()!.flushdb();
+  F.A = await mkSchool(codeA, 'A');
+  F.B = await mkSchool(codeB, 'B');
+  const s = (schoolId: string, classId: string, admNo: string, name: string, phone: string, roll: number) =>
+    prisma.student.create({ data: { schoolId, classId, admNo, name, roll, guardianName: `G of ${name}`, guardianPhone: phone } });
+  F.a1 = await s(F.A.school.id, F.A.cls.id, 'ADM1', 'Kid One', '9827000001', 1);
+  F.a2 = await s(F.A.school.id, F.A.cls.id, 'ADM2', 'Kid Two', '9827000001', 2); // sibling (same guardian phone)
+  F.a3 = await s(F.A.school.id, F.A.cls.id, 'ADM3', 'Other Family', '9827000009', 3);
+  F.b1 = await s(F.B.school.id, F.B.cls.id, 'ADM1', 'B Kid', '9827000001', 1); // same phone, DIFFERENT school
+
+  // mock ONLY the Razorpay order API
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (String(url).includes('api.razorpay.com/v1/orders')) {
+      const b = JSON.parse(init.body);
+      const id = `order_${crypto.randomBytes(5).toString('hex')}`;
+      gatewayOrders.push({ id, amount: b.amount });
+      return new Response(JSON.stringify({ id }), { status: 200 });
+    }
+    return realFetch(url, init);
+  }) as typeof fetch;
+
+  const app = createApp();
+  server = app.listen(0);
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+after(async () => {
+  globalThis.fetch = realFetch;
+  server?.close();
+  await disconnectRedis();
+  await prisma.$disconnect();
+});
+
+// ------------------------------------------------------------------------------------------ schema
+test('schema has the constraints the money/identity logic depends on', async () => {
+  const idx = (await prisma.$queryRaw<{ indexname: string }[]>`SELECT indexname::text AS indexname FROM pg_indexes WHERE schemaname='public'`).map((r) => r.indexname);
+  for (const n of ['FeeInvoice_schoolId_studentId_month_key', 'FeePayment_schoolId_receiptNo_key', 'FeePayment_gatewayPaymentId_key', 'FeeOrder_gatewayOrderId_key', 'User_googleId_key', 'AttendanceRecord_schoolId_studentId_date_key']) {
+    assert.ok(idx.includes(n), `missing index ${n}`);
+  }
+});
+
+// ------------------------------------------------------------------------------------------ auth
+test('login: lockout after 5 wrong passwords, even the right password is refused while locked', async () => {
+  for (let i = 0; i < 5; i++) {
+    const r = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 'library', password: 'wrong-password' });
+    assert.equal(r.status, 401);
+  }
+  const r = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 'library', password: PW });
+  assert.equal(r.status, 429);
+  assert.equal(r.body.code, 'ACCOUNT_LOCKED');
+});
+
+test('login failures are indistinguishable (unknown school / unknown user / wrong password)', async () => {
+  const a = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: 'NOPE-1', username: 'principal', password: PW });
+  const b = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 'ghost', password: PW });
+  const c = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 'principal', password: 'bad' });
+  for (const r of [a, b, c]) { assert.equal(r.status, 401); assert.equal(r.body.code, 'INVALID_CREDENTIALS'); }
+  assert.equal(a.body.error, c.body.error);
+});
+
+test('a teacher account cannot use the institution login and vice versa', async () => {
+  const r = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 't.one', password: PW });
+  assert.equal(r.status, 401);
+});
+
+test('temporary passwords: forced change, old sessions revoked, strong policy', async () => {
+  const p = await login(codeA, 'principal');
+  const created = await api('POST', '/api/v1/school/staff', { name: 'New Clerk', role: 'CLERK' }, p);
+  assert.equal(created.status, 201);
+  const { tempPassword, staff } = created.body;
+  assert.ok(tempPassword.length >= 12 && !/admin|123/.test(tempPassword));
+
+  const t1 = await login(codeA, staff.username, tempPassword);
+  const blocked = await api('GET', '/api/v1/school/students', undefined, t1);
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.body.code, 'PASSWORD_CHANGE_REQUIRED');
+
+  const weak = await api('POST', '/api/v1/public/auth/change-password', { currentPassword: tempPassword, newPassword: 'short1A' }, t1);
+  assert.equal(weak.status, 400);
+  const ok = await api('POST', '/api/v1/public/auth/change-password', { currentPassword: tempPassword, newPassword: 'Brand-New-Pass-9' }, t1);
+  assert.equal(ok.status, 200);
+
+  const old = await api('GET', '/api/v1/public/auth/me', undefined, t1);
+  assert.equal(old.status, 401);
+  assert.equal(old.body.code, 'TOKEN_REVOKED');
+  const fresh = await api('GET', '/api/v1/school/students', undefined, ok.body.token);
+  assert.equal(fresh.status, 200);
+});
+
+test('disabling a staff member kills their live session immediately', async () => {
+  const p = await login(codeA, 'principal');
+  const t = await login(codeA, 't.one', PW, 'teacher');
+  assert.equal((await api('GET', '/api/v1/teacher/classes', undefined, t)).status, 200);
+  const r = await api('PATCH', `/api/v1/school/staff/${F.A.teacher.id}`, { status: 'DISABLED' }, p);
+  assert.equal(r.status, 200);
+  assert.equal((await api('GET', '/api/v1/teacher/classes', undefined, t)).status, 401);
+  await api('PATCH', `/api/v1/school/staff/${F.A.teacher.id}`, { status: 'ACTIVE' }, p);
+});
+
+test('forged / tampered / unsigned tokens are rejected', async () => {
+  const p = await login(codeA, 'principal');
+  const [h, pl, s] = p.split('.');
+  const payload = JSON.parse(Buffer.from(pl, 'base64url').toString());
+  payload.role = 'SUPER_ADMIN';
+  const forged = `${h}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${s}`;
+  assert.equal((await api('GET', '/api/v1/super/dashboard', undefined, forged)).status, 401);
+  const none = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${pl}.`;
+  assert.equal((await api('GET', '/api/v1/school/dashboard', undefined, none)).status, 401);
+});
+
+// ------------------------------------------------------------------------------------------ RBAC + tenancy
+test('RBAC matrix: roles only reach what they should', async () => {
+  const acc = await login(codeA, 'accounts');
+  const clerk = await login(codeA, 'office');
+  const teacher = await login(codeA, 't.one', PW, 'teacher');
+  const p = await login(codeA, 'principal');
+  const code = async (m: string, path: string, tok: string, body?: unknown) => (await api(m, path, body, tok)).status;
+
+  assert.equal(await code('POST', '/api/v1/school/students', acc, { name: 'Zed Student', classId: F.A.cls.id, guardianName: 'Guardian', guardianPhone: '9811111111' }), 403);
+  assert.equal(await code('GET', '/api/v1/school/fees', clerk), 403);
+  assert.equal(await code('POST', '/api/v1/school/fees/collect', clerk, { feeId: 'x', amount: 10 }), 403);
+  assert.equal(await code('GET', '/api/v1/school/staff', clerk), 403);
+  assert.equal(await code('GET', '/api/v1/school/staff', acc), 403);
+  assert.equal(await code('GET', '/api/v1/school/dashboard', teacher), 403);
+  assert.equal(await code('GET', '/api/v1/super/dashboard', p), 403);
+  assert.equal(await code('GET', '/api/v1/student/overview', p), 403);
+  assert.equal(await code('GET', '/api/v1/school/fees', acc), 200);
+  assert.equal(await code('GET', '/api/v1/school/students', clerk), 200);
+});
+
+test('tenant isolation: school A can never read or change school B data', async () => {
+  const pA = await login(codeA, 'principal');
+  const accA = await login(codeA, 'accounts');
+  const pB = await login(codeB, 'principal');
+  await api('POST', '/api/v1/school/fees/generate', { month: 'Isolation', amount: 1000, dueDate: '2027-01-10' }, await login(codeB, 'accounts'));
+  const bFee = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.B.school.id, month: 'Isolation' } });
+
+  assert.equal((await api('PATCH', `/api/v1/school/students/${F.b1.id}`, { name: 'Hacked' }, pA)).status, 404);
+  assert.equal((await api('DELETE', `/api/v1/school/students/${F.b1.id}`, undefined, pA)).status, 404);
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: bFee.id, amount: 100 }, accA)).status, 404);
+  assert.equal((await api('PUT', '/api/v1/school/attendance', { classId: F.A.cls.id, date: '2026-01-05', marks: { [F.b1.id]: 'ABSENT' } }, pA)).status, 403);
+  assert.equal((await api('PUT', `/api/v1/school/allocation/${F.A.cls.id}`, { classTeacherId: F.B.teacher.id }, pA)).status, 403);
+  const list = await api('GET', '/api/v1/school/students?limit=200', undefined, pA);
+  assert.ok(list.body.students.every((s: any) => s.schoolId === F.A.school.id));
+  assert.equal((await prisma.student.findUniqueOrThrow({ where: { id: F.b1.id } })).name, 'B Kid');
+  void pB;
+});
+
+// ------------------------------------------------------------------------------------------ fees / money
+test('fee generation is idempotent and the ledger never double-charges under concurrency', async () => {
+  const acc = await login(codeA, 'accounts');
+  const g1 = await api('POST', '/api/v1/school/fees/generate', { month: 'December 2026', amount: 4500, dueDate: '2026-12-10' }, acc);
+  const g2 = await api('POST', '/api/v1/school/fees/generate', { month: 'December 2026', amount: 4500, dueDate: '2026-12-10' }, acc);
+  assert.equal(g1.body.created, 3);
+  assert.equal(g2.body.created, 0);
+  assert.equal((await api('POST', '/api/v1/school/fees/generate', { month: 'X', amount: 4500, dueDate: '10 Dec 2026' }, acc)).status, 400);
+
+  const inv = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a1.id, month: 'December 2026' } });
+  // 8 simultaneous full-amount collections: exactly ONE may succeed.
+  const results = await Promise.all(Array.from({ length: 8 }, () => api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 4500, mode: 'Cash' }, acc)));
+  assert.equal(results.filter((r) => r.status === 201).length, 1, JSON.stringify(results.map((r) => r.status)));
+  assert.ok(results.filter((r) => r.status !== 201).every((r) => r.status === 409));
+  const after = await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } });
+  assert.equal(after.paid, 4500);
+  assert.equal(after.status, 'PAID');
+  assert.equal(await prisma.feePayment.count({ where: { invoiceId: inv.id } }), 1);
+});
+
+test('partial payments: ledger sum == invoice.paid, overpay refused, receipts unique', async () => {
+  const acc = await login(codeA, 'accounts');
+  const inv = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a3.id, month: 'December 2026' } });
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 1000 }, acc)).body.fee.status, 'PARTIAL');
+  const over = await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 4000 }, acc);
+  assert.equal(over.status, 400);
+  assert.equal(over.body.code, 'AMOUNT_EXCEEDS_DUE');
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 3500 }, acc)).body.fee.status, 'PAID');
+  const pays = await prisma.feePayment.findMany({ where: { invoiceId: inv.id } });
+  assert.equal(pays.reduce((a, p) => a + p.amount, 0), (await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid);
+  assert.equal(new Set(pays.map((p) => p.receiptNo)).size, pays.length);
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 1 }, acc)).status, 409);
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: -5 }, acc)).status, 400);
+  assert.equal((await api('POST', '/api/v1/school/fees/collect', { feeId: inv.id, amount: 1.5 }, acc)).status, 400);
+});
+
+test('receipt numbers stay unique across many parallel collections (atomic counter)', async () => {
+  const acc = await login(codeA, 'accounts');
+  await api('POST', '/api/v1/school/fees/generate', { month: 'Counter Test', amount: 100, dueDate: '2027-02-10' }, acc);
+  const invs = await prisma.feeInvoice.findMany({ where: { schoolId: F.A.school.id, month: 'Counter Test' } });
+  const rs = await Promise.all(invs.map((i) => api('POST', '/api/v1/school/fees/collect', { feeId: i.id, amount: 100 }, acc)));
+  assert.ok(rs.every((r) => r.status === 201));
+  assert.equal(new Set(rs.map((r) => r.body.payment.receiptNo)).size, invs.length);
+});
+
+test('a parent can no longer mark their own fee as paid', async () => {
+  const tok = await parentToken('9827000009');
+  const inv = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a2.id, month: 'December 2026' } });
+  const r = await api('POST', `/api/v1/student/fees/${inv.id}/pay`, { mode: 'UPI' }, tok);
+  assert.equal(r.status, 404);
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid, 0);
+});
+
+// ------------------------------------------------------------------------------------------ parents / OTP
+async function parentToken(phone: string, schoolCode = codeA) {
+  const sid = schoolCode === codeA ? F.A.school.id : F.B.school.id;
+  await getRedis()!.del(`otpcool:${sid}:${phone}`, `otphour:${sid}:${phone}`, `otpatt:${sid}:${phone}`);
+  const s = await api('POST', '/api/v1/public/auth/otp/send', { schoolCode, phone });
+  assert.equal(s.status, 200, JSON.stringify(s.body));
+  const l = await api('POST', '/api/v1/public/auth/login/student', { schoolCode, phone, otp: s.body.demoOtp || '1234' });
+  assert.equal(l.status, 200, JSON.stringify(l.body));
+  return l.body.token as string;
+}
+
+test('OTP: wrong code is refused, attempts are capped, code is single-use, unknown numbers are not revealed', async () => {
+  const phone = '9827000009';
+  await getRedis()!.del(`otpcool:${F.A.school.id}:${phone}`);
+  const s = await api('POST', '/api/v1/public/auth/otp/send', { schoolCode: codeA, phone });
+  assert.equal(s.status, 200);
+  const again = await api('POST', '/api/v1/public/auth/otp/send', { schoolCode: codeA, phone });
+  assert.equal(again.status, 429);
+  assert.equal(again.body.code, 'OTP_COOLDOWN');
+
+  for (let i = 0; i < 5; i++) assert.equal((await api('POST', '/api/v1/public/auth/login/student', { schoolCode: codeA, phone, otp: '9999' })).status, 401);
+  const locked = await api('POST', '/api/v1/public/auth/login/student', { schoolCode: codeA, phone, otp: '1234' });
+  assert.equal(locked.status, 429);
+
+  const unknown = await api('POST', '/api/v1/public/auth/otp/send', { schoolCode: codeA, phone: '9000000000' });
+  assert.equal(unknown.status, 200);
+  assert.equal(unknown.body.demoOtp, undefined);
+});
+
+test('siblings: one login, switch only between children of the SAME guardian phone in the SAME school', async () => {
+  const phone = '9827000001';
+  await getRedis()!.del(`otpcool:${F.A.school.id}:${phone}`, `otpatt:${F.A.school.id}:${phone}`);
+  const r = await api('POST', '/api/v1/public/auth/otp/send', { schoolCode: codeA, phone });
+  const l = await api('POST', '/api/v1/public/auth/login/student', { schoolCode: codeA, phone, otp: r.body.demoOtp });
+  assert.equal(l.body.children.length, 2);
+  const tok = l.body.token as string;
+  const other = l.body.children.find((c: any) => c.id !== l.body.student.id);
+  const sw = await api('POST', '/api/v1/student/children/switch', { studentId: other.id }, tok);
+  assert.equal(sw.status, 200);
+  assert.equal(sw.body.student.id, other.id);
+  assert.equal((await api('POST', '/api/v1/student/children/switch', { studentId: F.a3.id }, tok)).status, 403); // other family, same school
+  assert.equal((await api('POST', '/api/v1/student/children/switch', { studentId: F.b1.id }, tok)).status, 403); // same phone, other school
+});
+
+test('parent home never exposes fee figures; fee screen is explicit', async () => {
+  const tok = await parentToken('9827000009');
+  const ov = await api('GET', '/api/v1/student/overview', undefined, tok);
+  assert.equal(ov.status, 200);
+  assert.ok(!JSON.stringify(ov.body).match(/"(paid|total|dueDate|fees?)"/i));
+  assert.equal((await api('GET', '/api/v1/student/fees', undefined, tok)).status, 200);
+});
+
+// ------------------------------------------------------------------------------------------ gateway
+const sign = (secret: string, data: string) => crypto.createHmac('sha256', secret).update(data).digest('hex');
+
+test('online payment: server-fixed amount, signature required, replay-safe, webhook idempotent', async () => {
+  const tok = await parentToken('9827000009');
+  await api('POST', '/api/v1/school/fees/generate', { month: 'Gateway Test', amount: 2500, dueDate: '2027-03-10' }, await login(codeA, 'accounts'));
+  const inv = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a3.id, month: 'Gateway Test' } });
+
+  // another family's invoice cannot be ordered
+  const foreign = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a1.id, month: 'Gateway Test' } });
+  assert.equal((await api('POST', `/api/v1/student/fees/${foreign.id}/order`, {}, tok)).status, 404);
+
+  const o = await api('POST', `/api/v1/student/fees/${inv.id}/order`, { amount: 1 }, tok);
+  assert.equal(o.status, 400, 'client-supplied amount must be rejected (strict body)');
+  const ord = await api('POST', `/api/v1/student/fees/${inv.id}/order`, {}, tok);
+  assert.equal(ord.status, 201);
+  assert.equal(ord.body.amount, 2500);
+  assert.equal(gatewayOrders.at(-1)!.amount, 250000);
+
+  const payId = 'pay_' + crypto.randomBytes(5).toString('hex');
+  const bad = await api('POST', '/api/v1/student/fees/verify', { orderId: ord.body.orderId, paymentId: payId, signature: 'f'.repeat(64) }, tok);
+  assert.equal(bad.status, 400);
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid, 0);
+
+  const good = { orderId: ord.body.orderId, paymentId: payId, signature: sign(process.env.RAZORPAY_KEY_SECRET!, `${ord.body.orderId}|${payId}`) };
+  assert.equal((await api('POST', '/api/v1/student/fees/verify', good, tok)).status, 200);
+  assert.equal((await api('POST', '/api/v1/student/fees/verify', good, tok)).status, 200); // replay
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid, 2500);
+  assert.equal(await prisma.feePayment.count({ where: { invoiceId: inv.id } }), 1);
+
+  // webhook for the same payment: must not credit twice
+  const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: payId, order_id: ord.body.orderId, amount: 250000 } } } });
+  const wh = (sig: string) => api('POST', '/api/v1/webhooks/razorpay', body, undefined, { 'x-razorpay-signature': sig, 'content-type': 'application/json' });
+  assert.equal((await wh('0'.repeat(64))).status, 400);
+  assert.equal((await wh(sign(process.env.RAZORPAY_WEBHOOK_SECRET!, body))).status, 200);
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid, 2500);
+  assert.equal(await prisma.feePayment.count({ where: { invoiceId: inv.id } }), 1);
+});
+
+test('webhook alone credits the invoice if the parent never returns to the app', async () => {
+  const tok = await parentToken('9827000009');
+  await api('POST', '/api/v1/school/fees/generate', { month: 'Webhook Only', amount: 700, dueDate: '2027-04-10' }, await login(codeA, 'accounts'));
+  const inv = await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, studentId: F.a3.id, month: 'Webhook Only' } });
+  const ord = await api('POST', `/api/v1/student/fees/${inv.id}/order`, {}, tok);
+  const payId = 'pay_' + crypto.randomBytes(5).toString('hex');
+  const wrongAmt = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: payId, order_id: ord.body.orderId, amount: 100 } } } });
+  await api('POST', '/api/v1/webhooks/razorpay', wrongAmt, undefined, { 'x-razorpay-signature': sign(process.env.RAZORPAY_WEBHOOK_SECRET!, wrongAmt), 'content-type': 'application/json' });
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).paid, 0, 'amount mismatch must not credit');
+  const okBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: payId, order_id: ord.body.orderId, amount: 70000 } } } });
+  await api('POST', '/api/v1/webhooks/razorpay', okBody, undefined, { 'x-razorpay-signature': sign(process.env.RAZORPAY_WEBHOOK_SECRET!, okBody), 'content-type': 'application/json' });
+  assert.equal((await prisma.feeInvoice.findUniqueOrThrow({ where: { id: inv.id } })).status, 'PAID');
+});
+
+// ------------------------------------------------------------------------------------------ teachers / marks
+test('teacher can enter marks only for the subject/class they are allocated to; parents see them', async () => {
+  const t = await login(codeA, 't.one', PW, 'teacher');
+  const url = `/api/v1/teacher/classes/${F.A.cls.id}/marks`;
+  const wrongSubject = await api('PUT', url, { examName: 'Half Yearly', subject: 'Science', scores: { [F.a1.id]: 50 } }, t);
+  assert.equal(wrongSubject.status, 403);
+  const tooHigh = await api('PUT', url, { examName: 'Half Yearly', subject: 'Maths', maxScore: 50, scores: { [F.a1.id]: 51 } }, t);
+  assert.equal(tooHigh.status, 400);
+  const foreignStudent = await api('PUT', url, { examName: 'Half Yearly', subject: 'Maths', scores: { [F.b1.id]: 50 } }, t);
+  assert.equal(foreignStudent.status, 403);
+  const ok = await api('PUT', url, { examName: 'Half Yearly', subject: 'Maths', scores: { [F.a1.id]: 88, [F.a2.id]: 71 } }, t);
+  assert.equal(ok.status, 200);
+  const again = await api('PUT', url, { examName: 'Half Yearly', subject: 'Maths', scores: { [F.a1.id]: 90 } }, t);
+  assert.equal(again.status, 200);
+  assert.equal(await prisma.examMark.count({ where: { studentId: F.a1.id, subject: 'Maths' } }), 1);
+
+  const tok = await parentToken('9827000001');
+  const res = await api('GET', '/api/v1/student/results', undefined, tok);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.results[0].subjects[0].score === 90 || res.body.results[0].subjects[0].score === 71, true);
+});
+
+test('teacher of another class cannot touch this class', async () => {
+  const tB = await login(codeB, 't.one', PW, 'teacher');
+  assert.equal((await api('GET', `/api/v1/teacher/classes/${F.A.cls.id}/students`, undefined, tB)).status, 403);
+});
+
+test('attendance: future dates and impossible dates are rejected, re-marking updates not duplicates', async () => {
+  const t = await login(codeA, 't.one', PW, 'teacher');
+  const url = `/api/v1/teacher/classes/${F.A.cls.id}/attendance`;
+  assert.equal((await api('PUT', url, { date: '2999-01-01', marks: { [F.a1.id]: 'PRESENT' } }, t)).status, 400);
+  assert.equal((await api('PUT', url, { date: '2026-02-31', marks: { [F.a1.id]: 'PRESENT' } }, t)).status, 400);
+  assert.equal((await api('PUT', url, { date: '2026-02-03', marks: { [F.a1.id]: 'PRESENT' } }, t)).status, 200);
+  assert.equal((await api('PUT', url, { date: '2026-02-03', marks: { [F.a1.id]: 'ABSENT' } }, t)).status, 200);
+  const rows = await prisma.attendanceRecord.findMany({ where: { studentId: F.a1.id, date: '2026-02-03' } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'ABSENT');
+});
+
+// ------------------------------------------------------------------------------------------ library, admission, misc
+test('library: the last copy cannot be issued twice concurrently', async () => {
+  const lib = await login(codeA, 'library'.replace('library', 'principal')); // principal may also operate the library
+  const book = await api('POST', '/api/v1/school/library/books', { title: 'Rare', author: 'X', category: 'Ref', copies: 1 }, lib);
+  assert.equal(book.status, 201);
+  const rs = await Promise.all([F.a1, F.a2, F.a3].map((s) => api('POST', '/api/v1/school/library/issues', { bookId: book.body.book.id, studentId: s.id, dueDate: '2027-01-01' }, lib)));
+  assert.equal(rs.filter((r) => r.status === 201).length, 1);
+  assert.equal((await prisma.libraryBook.findUniqueOrThrow({ where: { id: book.body.book.id } })).available, 0);
+});
+
+test('admission numbers are unique under parallel creation and the plan limit is enforced', async () => {
+  const clerk = await login(codeA, 'office');
+  const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => api('POST', '/api/v1/school/students', { name: `Parallel ${i}`, classId: F.A.cls.id, guardianName: 'Guardian X', guardianPhone: `98110000${10 + i}` }, clerk)));
+  assert.ok(rs.every((r) => r.status === 201), JSON.stringify(rs.map((r) => r.body)));
+  assert.equal(new Set(rs.map((r) => r.body.student.admNo)).size, 6);
+  await prisma.plan.update({ where: { code: 'standard' }, data: { studentLimit: 1 } });
+  assert.equal((await api('POST', '/api/v1/school/students', { name: 'Over Limit', classId: F.A.cls.id, guardianName: 'Guardian X', guardianPhone: '9811999999' }, clerk)).body.code, 'PLAN_LIMIT_REACHED');
+  await prisma.plan.update({ where: { code: 'standard' }, data: { studentLimit: 1000 } });
+});
+
+test('a student with payment history cannot be deleted; unknown fields are rejected', async () => {
+  const p = await login(codeA, 'principal');
+  assert.equal((await api('DELETE', `/api/v1/school/students/${F.a1.id}`, undefined, p)).status, 409);
+  assert.equal((await api('PATCH', `/api/v1/school/students/${F.a2.id}`, { name: 'Ok Name', schoolId: F.B.school.id }, p)).status, 400);
+});
+
+test('pagination is bounded', async () => {
+  const p = await login(codeA, 'principal');
+  const r = await api('GET', '/api/v1/school/students?limit=100000&page=-4', undefined, p);
+  assert.equal(r.status, 200);
+  assert.ok(r.body.pagination.limit <= 200);
+});
+
+test('maintenance marks past-due invoices overdue and expires lapsed schools', async () => {
+  const acc = await login(codeA, 'accounts');
+  await api('POST', '/api/v1/school/fees/generate', { month: 'Old Month', amount: 100, dueDate: '2020-01-10' }, acc);
+  const r = await runMaintenance();
+  assert.ok(r.overdueInvoices >= 1);
+  assert.equal((await prisma.feeInvoice.findFirstOrThrow({ where: { schoolId: F.A.school.id, month: 'Old Month' } })).status, 'OVERDUE');
+});
+
+// ------------------------------------------------------------------------------------------ platform / signup
+test('super admin: new school gets a random one-time password, never a default', async () => {
+  const hash = await hashPassword(PW);
+  await prisma.user.create({ data: { role: 'SUPER_ADMIN', name: 'Owner', username: `owner${run}`, email: `owner${run}@x.io`, passwordHash: hash } });
+  const l = await api('POST', '/api/v1/public/auth/login/super', { username: `owner${run}`, password: PW });
+  assert.equal(l.status, 200);
+  const made = await api('POST', '/api/v1/super/schools', { name: `Created By Owner ${run}`, city: 'Pune', planName: 'Standard' }, l.body.token);
+  assert.equal(made.status, 201);
+  assert.ok(made.body.credentials.tempPassword.length >= 14);
+  const bad = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: made.body.credentials.schoolCode, username: 'principal', password: 'admin@123' });
+  assert.equal(bad.status, 401);
+  const good = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: made.body.credentials.schoolCode, username: 'principal', password: made.body.credentials.tempPassword });
+  assert.equal(good.status, 200);
+  assert.equal(good.body.user.mustChangePassword, true);
+});
+
+test('self signup: strong password required, capped per IP per day, no password echoed back', async () => {
+  const capKeys = await getRedis()!.keys('cap:signup:*');
+  if (capKeys.length) await getRedis()!.del(...capKeys);
+  const body = { schoolName: `Signup School ${run}`, city: 'Delhi', adminName: 'Some Admin', email: `a${run}@x.io`, phone: '9811111111', planName: 'Standard' };
+  assert.equal((await api('POST', '/api/v1/public/auth/signup-institution', { ...body, password: 'weakpass' })).status, 400);
+  const ok = await api('POST', '/api/v1/public/auth/signup-institution', { ...body, password: 'Strong-Passw0rd' });
+  assert.equal(ok.status, 201);
+  assert.ok(!JSON.stringify(ok.body).includes('Strong-Passw0rd'));
+  let last = 201;
+  for (let i = 0; i < 6 && last === 201; i++) last = (await api('POST', '/api/v1/public/auth/signup-institution', { ...body, schoolName: `S${i} ${run}`, password: 'Strong-Passw0rd' })).status;
+  assert.equal(last, 429);
+});
+
+test('suspended school: every existing token stops working within the cache window (explicit invalidation)', async () => {
+  const p = await login(codeB, 'principal');
+  assert.equal((await api('GET', '/api/v1/school/dashboard', undefined, p)).status, 200);
+  const { invalidateSchoolAuthCache, invalidateUserAuthCache } = await import('../src/middleware/auth.js');
+  await prisma.school.update({ where: { id: F.B.school.id }, data: { status: 'SUSPENDED' } });
+  await invalidateSchoolAuthCache(F.B.school.id);
+  await invalidateUserAuthCache(F.B.principal.id);
+  const r = await api('GET', '/api/v1/school/dashboard', undefined, p);
+  assert.equal(r.status, 403);
+  assert.equal(r.body.code, 'TENANT_INACTIVE');
+});
+
+// ------------------------------------------------------------------------------------------ platform behaviours
+test('operational: bad JSON, huge body, bad origin and unknown routes never produce a 500', async () => {
+  assert.equal((await api('POST', '/api/v1/public/auth/login/institution', '{bad json', undefined, { 'content-type': 'application/json' })).status, 400);
+  const huge = JSON.stringify({ schoolCode: 'x', username: 'y', password: 'z'.repeat(400_000) });
+  assert.equal((await api('POST', '/api/v1/public/auth/login/institution', huge, undefined, { 'content-type': 'application/json' })).status, 413);
+  const cors = await realFetch(base + '/api/v1/public/plans', { headers: { origin: 'https://evil.example' } });
+  assert.ok(cors.status < 500);
+  assert.equal(cors.headers.get('access-control-allow-origin'), null);
+  assert.equal((await api('GET', '/nope')).status, 404);
+  const h = await api('GET', '/health');
+  assert.deepEqual(h.body, { status: 'ok' });
+  assert.equal((await api('GET', '/ready')).status, 200);
+});
+
+test('production config validator refuses placeholder / missing secrets', () => {
+  const good = { JWT_SECRET: crypto.randomBytes(40).toString('base64'), DATABASE_URL: 'postgresql://app:Zq8xK2mN9pLw@db:5432/erp', REDIS_URL: 'redis://:r4nd0m@redis:6379', CORS_ORIGINS: 'https://admin.example.com' };
+  assert.deepEqual(assertProductionConfig(good), []);
+  assert.ok(assertProductionConfig({ ...good, JWT_SECRET: 'change-me-change-me-change-me-change-me' }).length);
+  assert.ok(assertProductionConfig({ ...good, JWT_SECRET: 'short' }).length);
+  assert.ok(assertProductionConfig({ ...good, DATABASE_URL: 'postgresql://schoolerp:schoolerp_dev_pass@db/erp' }).length);
+  assert.ok(assertProductionConfig({ ...good, REDIS_URL: undefined }).length);
+  assert.ok(assertProductionConfig({ ...good, CORS_ORIGINS: 'http://localhost:5173' }).length);
+});

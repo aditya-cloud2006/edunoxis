@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+build/
+**/build/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+**/.env
+!.env.example
+**/.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+**/key.properties
+**/local.properties
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Mobile / Flutter / Android artifacts
+.dart_tool/
+**/.dart_tool/
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+*.apk
+*.aab
+*.iml
+.idea/
+**/.idea/

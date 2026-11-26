@@ -1,0 +1,35 @@
+{
+  "name": "school-erp",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/marketing",
+    "apps/student",
+    "apps/school-admin",
+    "apps/teacher",
+    "apps/super-admin",
+    "apps/web",
+    "apps/api",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @school/marketing",
+    "dev:marketing": "npm run dev -w @school/marketing",
+    "dev:student": "npm run dev -w @school/student",
+    "dev:school": "npm run dev -w @school/school-admin",
+    "dev:teacher": "npm run dev -w @school/teacher",
+    "dev:super": "npm run dev -w @school/super-admin",
+    "dev:web": "npm run dev -w @school/web",
+    "dev:api": "npm run dev -w @school/api",
+    "build": "npm run build -w @school/marketing && npm run build -w @school/student && npm run build -w @school/school-admin && npm run build -w @school/teacher && npm run build -w @school/super-admin && npm run build -w @school/web",
+    "build:marketing": "npm run build -w @school/marketing",
+    "build:student": "npm run build -w @school/student",
+    "build:school": "npm run build -w @school/school-admin",
+    "build:teacher": "npm run build -w @school/teacher",
+    "build:super": "npm run build -w @school/super-admin",
+    "build:web": "npm run build -w @school/web",
+    "build:api": "npm run build -w @school/api",
+    "test:api": "npm run test -w @school/api",
+    "build:demo": "npm run build:single -w @school/marketing && npm run build:single -w @school/student && npm run build:single -w @school/school-admin && npm run build:single -w @school/teacher && npm run build:single -w @school/super-admin && npm run build:single -w @school/web"
+  }
+}
