@@ -75,6 +75,41 @@ teacherRouter.get(
   })
 );
 
+teacherRouter.get(
+  '/classes/:classId/attendance/history',
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const classId = String(req.params.classId);
+    await assertTeacherClassAccess(schoolId, req.auth!.sub, classId);
+    const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 20));
+    const records = await prisma.attendanceRecord.findMany({
+      where: { schoolId, classId },
+      include: { student: { select: { id: true, name: true, roll: true } } },
+      orderBy: [{ date: 'desc' }],
+      take: limit * 100,
+    });
+    const byDate = new Map<string, { date: string; presentCount: number; absentCount: number; totalCount: number; absentNames: string[]; marks: Record<string, string> }>();
+    for (const r of records) {
+      if (!byDate.has(r.date) && byDate.size >= limit) continue;
+      const day = byDate.get(r.date) ?? { date: r.date, presentCount: 0, absentCount: 0, totalCount: 0, absentNames: [], marks: {} };
+      day.totalCount += 1;
+      if (r.status === 'PRESENT') day.presentCount += 1;
+      else {
+        day.absentCount += 1;
+        day.absentNames.push(r.student.name);
+      }
+      day.marks[r.studentId] = r.status;
+      byDate.set(r.date, day);
+    }
+    res.json({
+      history: [...byDate.values()].map((d) => ({
+        ...d,
+        pct: d.totalCount ? Math.round((d.presentCount / d.totalCount) * 100) : 0,
+      })),
+    });
+  })
+);
+
 teacherRouter.put(
   '/classes/:classId/attendance',
   asyncHandler(async (req, res) => {
@@ -175,6 +210,42 @@ teacherRouter.post(
     await assertTeachesSubject(schoolId, req.auth!.sub, b.classId, b.subject);
     const assignment = await prisma.assignment.create({ data: { schoolId, classId: b.classId, teacherId: req.auth!.sub, title: b.title, subject: b.subject, dueDate: b.dueDate } });
     res.status(201).json({ assignment });
+  })
+);
+
+teacherRouter.get(
+  '/homework/:id/submissions',
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const assignment = await prisma.assignment.findFirst({
+      where: { id: String(req.params.id), schoolId, teacherId: req.auth!.sub },
+      include: { cls: { select: { id: true, name: true } }, submissions: { select: { studentId: true, submittedAt: true } } },
+    });
+    if (!assignment) throw new AppError(404, 'Assignment not found', 'NOT_FOUND');
+    const students = await prisma.student.findMany({
+      where: { schoolId, classId: assignment.classId, isActive: true },
+      select: { id: true, roll: true, name: true },
+      orderBy: { roll: 'asc' },
+      take: 300,
+    });
+    const doneMap = new Map(assignment.submissions.map((s) => [s.studentId, s.submittedAt]));
+    res.json({
+      assignment: { id: assignment.id, title: assignment.title, subject: assignment.subject, cls: assignment.cls.name },
+      students: students.map((s) => ({ ...s, submitted: doneMap.has(s.id), submittedAt: doneMap.get(s.id) ?? null })),
+    });
+  })
+);
+
+teacherRouter.get(
+  '/diary',
+  asyncHandler(async (req, res) => {
+    const { page, limit, skip } = parsePagination(req.query, 30, 100);
+    const where = { schoolId: req.tenantId!, teacherId: req.auth!.sub };
+    const [total, diary] = await Promise.all([
+      prisma.diaryEntry.count({ where }),
+      prisma.diaryEntry.findMany({ where, include: { cls: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: limit, skip }),
+    ]);
+    res.json({ diary, pagination: buildPageMeta(total, page, limit) });
   })
 );
 

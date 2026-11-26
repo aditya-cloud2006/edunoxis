@@ -53,7 +53,7 @@ const createInvoiceSchema = z.object({
 superRouter.get(
   '/dashboard',
   asyncHandler(async (_req, res) => {
-    const [totalSchools, trialOrExpired, totalStudents, leadCount, paidRevenueAgg, schools, plans, recentInvoices] =
+    const [totalSchools, trialOrExpired, totalStudents, leadCount, paidRevenueAgg, schools, plans, recentInvoices, paidInvoices] =
       await Promise.all([
         prisma.school.count(),
         prisma.school.count({ where: { status: { not: 'ACTIVE' } } }),
@@ -71,15 +71,30 @@ superRouter.get(
           orderBy: { issuedAt: 'desc' },
           take: 10,
         }),
+        prisma.subscriptionInvoice.findMany({
+          where: { status: 'PAID' },
+          select: { amount: true, paidAt: true, issuedAt: true },
+          orderBy: { issuedAt: 'asc' },
+          take: 5000,
+        }),
       ]);
 
     const totalRevenue = paidRevenueAgg._sum.amount ?? 0;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const byMonth = new Map<string, number>();
+    for (const inv of paidInvoices) {
+      const dt = inv.paidAt ?? inv.issuedAt;
+      const key = `${months[dt.getUTCMonth()]} ${String(dt.getUTCFullYear()).slice(-2)}`;
+      byMonth.set(key, (byMonth.get(key) ?? 0) + inv.amount);
+    }
+    const revenueByMonth = [...byMonth.entries()].slice(-6).map(([m, amt]) => ({ m, v: Math.round(amt / 1000) }));
 
     res.json({
       stats: { totalSchools, totalStudents, totalRevenue, trialOrExpired, leadCount },
       schools,
       plans,
       recentInvoices,
+      revenueByMonth,
     });
   })
 );
@@ -88,9 +103,16 @@ superRouter.get(
   '/schools',
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query, 50, 200);
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+    const status = ['TRIAL', 'ACTIVE', 'SUSPENDED', 'EXPIRED'].includes(String(req.query.status)) ? (String(req.query.status) as 'ACTIVE') : undefined;
+    const where = {
+      ...(status ? { status } : {}),
+      ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { city: { contains: q, mode: 'insensitive' as const } }, { code: { contains: q, mode: 'insensitive' as const } }] } : {}),
+    };
     const [total, schools] = await Promise.all([
-      prisma.school.count(),
+      prisma.school.count({ where }),
       prisma.school.findMany({
+        where,
         include: { plan: true, _count: { select: { students: true, users: true } } },
         orderBy: { createdAt: 'desc' },
         take: limit,
@@ -246,9 +268,12 @@ superRouter.get(
   '/payments',
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query, 50, 200);
+    const status = ['PAID', 'OVERDUE'].includes(String(req.query.status)) ? (String(req.query.status) as 'PAID') : undefined;
+    const where = status ? { status } : {};
     const [total, payments] = await Promise.all([
-      prisma.subscriptionInvoice.count(),
+      prisma.subscriptionInvoice.count({ where }),
       prisma.subscriptionInvoice.findMany({
+        where,
         include: { school: { select: { id: true, name: true, code: true } } },
         orderBy: { issuedAt: 'desc' },
         take: limit,

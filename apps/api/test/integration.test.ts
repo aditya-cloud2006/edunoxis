@@ -19,6 +19,12 @@ process.env.RAZORPAY_KEY_SECRET = 'rzp_secret_for_tests_only';
 process.env.RAZORPAY_WEBHOOK_SECRET = 'rzp_webhook_secret_for_tests';
 process.env.LOG_LEVEL = 'silent';
 process.env.TRUST_PROXY_HOPS = '0';
+process.env.S3_BUCKET = 'edunoxis-test-bucket';
+process.env.S3_REGION = 'us-east-1';
+process.env.S3_ENDPOINT = 'http://127.0.0.1:9000';
+process.env.S3_ACCESS_KEY_ID = 'minioadmin';
+process.env.S3_SECRET_ACCESS_KEY = 'minioadmin_secret';
+process.env.S3_FORCE_PATH_STYLE = 'true';
 
 const { prisma } = await import('../src/lib/prisma.js');
 const { createApp } = await import('../src/app.js');
@@ -519,4 +525,106 @@ test('production config validator refuses placeholder / missing secrets', () => 
   assert.ok(assertProductionConfig({ ...good, DATABASE_URL: 'postgresql://schoolerp:schoolerp_dev_pass@db/erp' }).length);
   assert.ok(assertProductionConfig({ ...good, REDIS_URL: undefined }).length);
   assert.ok(assertProductionConfig({ ...good, CORS_ORIGINS: 'http://localhost:5173' }).length);
+});
+
+// ------------------------------------------------------------------------------------------ Phase 2 routes & infra
+test('activate-user verifies student and teacher identities against school', async () => {
+  const sOk = await api('POST', '/api/v1/public/auth/activate-user', {
+    schoolCode: codeA,
+    role: 'student',
+    code: 'ADM1',
+    phone: '9827000001',
+    email: `kid1.${run}@x.io`,
+  });
+  assert.equal(sOk.status, 200);
+  assert.equal(sOk.body.activated, true);
+  assert.equal(sOk.body.role, 'STUDENT_PARENT');
+
+  const sBad = await api('POST', '/api/v1/public/auth/activate-user', {
+    schoolCode: codeA,
+    role: 'student',
+    code: 'ADM1',
+    phone: '9999999999',
+  });
+  assert.equal(sBad.status, 404);
+});
+
+test('school & teacher phase 2 routes: teachers, attendance summary & history, assignments, diary, reports, delete event/route, student deactivate', async () => {
+  const p = await login(codeA, 'principal');
+  const t = await login(codeA, 't.one', PW, 'teacher');
+
+  const tList = await api('GET', '/api/v1/school/teachers', undefined, p);
+  assert.equal(tList.status, 200);
+  assert.ok(tList.body.teachers.some((u: any) => u.id === F.A.teacher.id));
+
+  const today = new Date().toISOString().slice(0, 10);
+  await api('POST', `/api/v1/teacher/classes/${F.A.cls.id}/attendance`, { date: today, entries: [{ studentId: F.a1.id, status: 'P' }] }, t);
+  const sum = await api('GET', `/api/v1/school/attendance/summary?date=${today}`, undefined, p);
+  assert.equal(sum.status, 200);
+  assert.ok(Array.isArray(sum.body.summary));
+  const hist = await api('GET', `/api/v1/teacher/classes/${F.A.cls.id}/attendance/history?limit=5`, undefined, t);
+  assert.equal(hist.status, 200);
+  assert.ok(Array.isArray(hist.body.history));
+
+  const hw = await api('POST', '/api/v1/school/assignments', { classId: F.A.cls.id, title: 'Ch 2 Worksheet', subject: 'Maths', dueDate: '2026-12-10' }, p);
+  assert.equal(hw.status, 201);
+  const subsSchool = await api('GET', `/api/v1/school/assignments/${hw.body.assignment.id}/submissions`, undefined, p);
+  assert.equal(subsSchool.status, 200);
+  assert.ok(Array.isArray(subsSchool.body.students));
+  const subsTeacher = await api('GET', `/api/v1/teacher/homework/${hw.body.assignment.id}/submissions`, undefined, t);
+  assert.equal(subsTeacher.status, 200);
+
+  const diaryCreated = await api('POST', '/api/v1/teacher/diary', { classId: F.A.cls.id, subject: 'Maths', toLabel: 'All Class', text: 'Revise fractions' }, t);
+  assert.equal(diaryCreated.status, 201);
+  const diaryList = await api('GET', '/api/v1/teacher/diary', undefined, t);
+  assert.equal(diaryList.status, 200);
+  assert.ok(diaryList.body.diary.length >= 1);
+
+  const ev = await api('POST', '/api/v1/school/events', { title: 'PTM', date: '2026-12-15', type: 'PTM' }, p);
+  assert.equal(ev.status, 201);
+  assert.equal((await api('DELETE', `/api/v1/school/events/${ev.body.event.id}`, undefined, p)).status, 204);
+
+  const rt = await api('POST', '/api/v1/school/routes', { name: 'Route North', busNumber: 'MP-09-1234', driverName: 'Ramesh', driverPhone: '9826000011', stops: ['Gate 1', 'Square'] }, p);
+  assert.equal(rt.status, 201);
+  assert.equal((await api('DELETE', `/api/v1/school/routes/${rt.body.route.id}`, undefined, p)).status, 204);
+
+  const repFees = await api('GET', '/api/v1/school/reports/fees', undefined, p);
+  assert.equal(repFees.status, 200);
+  assert.ok(Array.isArray(repFees.body.rows));
+  const repDefCsv = await realFetch(base + '/api/v1/school/reports/defaulters?format=csv', { headers: { authorization: `Bearer ${p}` } });
+  assert.equal(repDefCsv.status, 200);
+  assert.ok((repDefCsv.headers.get('content-type') || '').includes('text/csv'));
+  const repAtt = await api('GET', '/api/v1/school/reports/attendance', undefined, p);
+  assert.equal(repAtt.status, 200);
+
+  const deact = await api('PATCH', `/api/v1/school/students/${F.a1.id}`, { isActive: false }, p);
+  assert.equal(deact.status, 200);
+  assert.equal(deact.body.student.isActive, false);
+  await api('PATCH', `/api/v1/school/students/${F.a1.id}`, { isActive: true }, p);
+});
+
+test('files presign validation enforces MIME, size limit and tenant isolation, and /metrics responds', async () => {
+  const { invalidateSchoolAuthCache } = await import('../src/middleware/auth.js');
+  await prisma.school.update({ where: { id: F.B.school.id }, data: { status: 'ACTIVE' } });
+  await invalidateSchoolAuthCache(F.B.school.id);
+  const pA = await login(codeA, 'principal');
+  const pB = await login(codeB, 'principal');
+  const tA = await login(codeA, 't.one', PW, 'teacher');
+
+  const badMime = await api('POST', '/api/v1/files/presign-upload', { fileName: 'evil.exe', mimeType: 'application/x-msdownload', sizeBytes: 100, category: 'ASSIGNMENT' }, tA);
+  assert.equal(badMime.status, 400);
+
+  const tooBig = await api('POST', '/api/v1/files/presign-upload', { fileName: 'huge.pdf', mimeType: 'application/pdf', sizeBytes: 10 * 1024 * 1024, category: 'ASSIGNMENT' }, tA);
+  assert.equal(tooBig.status, 400);
+
+  const ok = await api('POST', '/api/v1/files/presign-upload', { fileName: 'hw.pdf', mimeType: 'application/pdf', sizeBytes: 1024, category: 'ASSIGNMENT' }, tA);
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.file.status, 'PENDING');
+  assert.equal((await api('GET', `/api/v1/files/${ok.body.file.id}/download`, undefined, pB)).status, 404);
+  assert.equal((await api('POST', `/api/v1/files/${ok.body.file.id}/confirm`, {}, pA)).status, 200);
+
+  const m = await realFetch(base + '/metrics');
+  assert.equal(m.status, 200);
+  const txt = await m.text();
+  assert.ok(txt.includes('edunoxis_http_requests_total'));
 });

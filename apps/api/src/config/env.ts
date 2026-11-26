@@ -7,6 +7,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().optional(),
+  DATABASE_REPLICA_URL: z.string().optional(),
   DIRECT_URL: z.string().optional(),
   /** Max connections held by ONE api process. Total = replicas x workers x DB_POOL_MAX (keep below Postgres/PgBouncer limits). */
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
@@ -20,6 +21,14 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().default(''),
   ALLOW_DEMO_OTP: bool.default('true'),
   SMS_WEBHOOK_URL: z.string().default(''),
+  S3_ENDPOINT: z.string().default(''),
+  S3_REGION: z.string().default('ap-south-1'),
+  S3_BUCKET: z.string().default(''),
+  S3_ACCESS_KEY_ID: z.string().default(''),
+  S3_SECRET_ACCESS_KEY: z.string().default(''),
+  S3_FORCE_PATH_STYLE: bool.default('false'),
+  METRICS_TOKEN: z.string().default(''),
+  SENTRY_DSN: z.string().default(''),
   CLUSTER_WORKERS: z.coerce.number().int().min(0).default(0),
   /** Number of reverse proxies in front of the API (nginx = 1, Cloudflare + nginx = 2). Controls req.ip. */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
@@ -99,4 +108,6 @@ export const env = {
   corsOriginList: (d.CORS_ORIGINS ?? DEV_ORIGINS).split(',').map((o) => o.trim()).filter(Boolean),
   superAdminIps: d.SUPER_ADMIN_IP_ALLOWLIST.split(',').map((o) => o.trim()).filter(Boolean),
   razorpayEnabled: Boolean(d.RAZORPAY_KEY_ID && d.RAZORPAY_KEY_SECRET),
+  s3Enabled: Boolean(d.S3_BUCKET && d.S3_ACCESS_KEY_ID && d.S3_SECRET_ACCESS_KEY),
+  s3ForcePathStyle: d.S3_FORCE_PATH_STYLE === 'true',
 };

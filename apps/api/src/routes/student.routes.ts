@@ -75,9 +75,9 @@ studentRouter.get(
     const student = await prisma.student.findFirst({
       where: { id: studentId, schoolId },
       select: {
-        id: true, admNo: true, name: true, roll: true, classId: true, attendancePct: true, guardianName: true,
+        id: true, admNo: true, name: true, roll: true, classId: true, attendancePct: true, guardianName: true, guardianPhone: true,
         cls: { select: { id: true, name: true, classTeacher: { select: { name: true } } } },
-        route: { select: { name: true, busNumber: true, pickupTime: true, dropTime: true } },
+        route: { select: { name: true, busNumber: true, driverName: true, driverPhone: true, pickupTime: true, dropTime: true, stops: true } },
       },
     });
     if (!student) throw new AppError(404, 'Student record not found', 'NOT_FOUND');
@@ -117,7 +117,12 @@ studentRouter.get(
       prisma.feeInvoice.count({ where: { schoolId, studentId } }),
       prisma.feeInvoice.findMany({ where: { schoolId, studentId }, include: { payments: { select: { amount: true, mode: true, receiptNo: true, createdAt: true }, orderBy: { createdAt: 'asc' } } }, orderBy: { createdAt: 'desc' }, take: limit, skip }),
     ]);
-    res.json({ fees, pagination: buildPageMeta(total, page, limit), onlinePaymentsEnabled: env.razorpayEnabled });
+    res.json({
+      fees,
+      pagination: buildPageMeta(total, page, limit),
+      onlinePaymentsEnabled: env.razorpayEnabled,
+      razorpayKeyId: env.razorpayEnabled ? env.RAZORPAY_KEY_ID : null,
+    });
   })
 );
 

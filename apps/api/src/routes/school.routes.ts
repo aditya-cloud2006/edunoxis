@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
-import { prisma } from '../lib/prisma.js';
+import { prisma, prismaRead } from '../lib/prisma.js';
 import { AppError, asyncHandler } from '../lib/errors.js';
 import { blockIfPasswordChangeRequired, invalidateUserAuthCache, requireAuth, requireRole, requireTenant } from '../middleware/auth.js';
 import { buildPageMeta, cacheGet, cacheSet, parsePagination } from '../lib/cache.js';
@@ -28,41 +28,47 @@ schoolRouter.get(
   '/dashboard',
   asyncHandler(async (req, res) => {
     const schoolId = req.tenantId!;
+    const canSeeMoney = req.auth!.role === 'PRINCIPAL' || req.auth!.role === 'ACCOUNTANT';
     const cacheKey = `dash:${schoolId}`;
-    const cached = await cacheGet<unknown>(cacheKey);
-    if (cached) return res.json(cached);
+    let body = await cacheGet<{ stats: Record<string, unknown>; notices: unknown[] }>(cacheKey);
+    if (!body) {
+      const today = todayIST();
+      const [studentCount, collected, dues, classes, attGroups, attPresent, attTotal, pendingLeaves, openTickets, overdueBooks, notices] = await Promise.all([
+        prisma.student.count({ where: { schoolId, isActive: true } }),
+        prisma.feePayment.aggregate({ where: { schoolId }, _sum: { amount: true } }),
+        prisma.feeInvoice.aggregate({ where: { schoolId, status: { not: 'PAID' } }, _sum: { total: true, paid: true } }),
+        prisma.classSection.count({ where: { schoolId } }),
+        prisma.attendanceRecord.groupBy({ by: ['classId'], where: { schoolId, date: today } }),
+        prisma.attendanceRecord.count({ where: { schoolId, date: today, status: 'PRESENT' } }),
+        prisma.attendanceRecord.count({ where: { schoolId, date: today } }),
+        prisma.leaveRequest.count({ where: { schoolId, status: 'PENDING' } }),
+        prisma.helpDeskTicket.count({ where: { schoolId, status: 'OPEN' } }),
+        prisma.libraryIssue.count({ where: { schoolId, status: 'OVERDUE' } }),
+        prisma.notice.findMany({ where: { schoolId }, orderBy: { createdAt: 'desc' }, take: 5 }),
+      ]);
 
-    const today = todayIST();
-    const [studentCount, collected, dues, classes, attGroups, attPresent, attTotal, pendingLeaves, openTickets, overdueBooks, notices] = await Promise.all([
-      prisma.student.count({ where: { schoolId } }),
-      prisma.feePayment.aggregate({ where: { schoolId }, _sum: { amount: true } }),
-      prisma.feeInvoice.aggregate({ where: { schoolId, status: { not: 'PAID' } }, _sum: { total: true, paid: true } }),
-      prisma.classSection.count({ where: { schoolId } }),
-      prisma.attendanceRecord.groupBy({ by: ['classId'], where: { schoolId, date: today } }),
-      prisma.attendanceRecord.count({ where: { schoolId, date: today, status: 'PRESENT' } }),
-      prisma.attendanceRecord.count({ where: { schoolId, date: today } }),
-      prisma.leaveRequest.count({ where: { schoolId, status: 'PENDING' } }),
-      prisma.helpDeskTicket.count({ where: { schoolId, status: 'OPEN' } }),
-      prisma.libraryIssue.count({ where: { schoolId, status: 'OVERDUE' } }),
-      prisma.notice.findMany({ where: { schoolId }, orderBy: { createdAt: 'desc' }, take: 5 }),
-    ]);
+      body = {
+        stats: {
+          studentCount,
+          attendancePct: attTotal ? Math.round((attPresent / attTotal) * 100) : 0,
+          markedClasses: attGroups.length,
+          totalClasses: classes,
+          collected: collected._sum.amount ?? 0,
+          pending: Math.max(0, (dues._sum.total ?? 0) - (dues._sum.paid ?? 0)),
+          pendingLeaves,
+          openTickets,
+          overdueBooks,
+        },
+        notices,
+      };
+      await cacheSet(cacheKey, body, 30);
+    }
 
-    // Money figures are only meaningful to roles that may see fees; the cache holds the superset, the response filters.
-    const body = {
-      stats: {
-        studentCount,
-        attendancePct: attTotal ? Math.round((attPresent / attTotal) * 100) : 0,
-        markedClasses: attGroups.length,
-        totalClasses: classes,
-        collected: collected._sum.amount ?? 0,
-        pending: Math.max(0, (dues._sum.total ?? 0) - (dues._sum.paid ?? 0)),
-        pendingLeaves,
-        openTickets,
-        overdueBooks,
-      },
-      notices,
-    };
-    await cacheSet(cacheKey, body, 30);
+    // Money figures are only returned to roles authorized to view fees (PRINCIPAL, ACCOUNTANT).
+    if (!canSeeMoney) {
+      const { collected: _c, pending: _p, ...safeStats } = body.stats;
+      return res.json({ stats: safeStats, notices: body.notices });
+    }
     res.json(body);
   })
 );
@@ -97,7 +103,10 @@ const createStudentSchema = z.object({
   guardianPhone: z.string().trim().min(10).max(24),
   routeId: id.optional().nullable(),
 });
-const updateStudentSchema = createStudentSchema.partial().extend({ roll: z.number().int().min(1).max(9999).optional() });
+const updateStudentSchema = createStudentSchema.partial().extend({
+  roll: z.number().int().min(1).max(9999).optional(),
+  isActive: z.boolean().optional(),
+});
 
 schoolRouter.get(
   '/students',
@@ -107,8 +116,10 @@ schoolRouter.get(
     const { page, limit, skip } = parsePagination(req.query, 50, 200);
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
     const classId = typeof req.query.classId === 'string' ? req.query.classId : undefined;
+    const includeInactive = req.query.includeInactive === 'true';
     const where: Prisma.StudentWhereInput = {
       schoolId,
+      ...(includeInactive ? {} : { isActive: true }),
       ...(classId ? { classId } : {}),
       ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { admNo: { contains: q, mode: 'insensitive' } }, { guardianPhone: { contains: q } }] } : {}),
     };
@@ -201,6 +212,18 @@ schoolRouter.patch(
         await revokeSessions(portal.id);
       }
     }
+    if (body.isActive === false) {
+      const portal = await prisma.user.findUnique({ where: { studentId: existing.id }, select: { id: true } });
+      if (portal) {
+        await prisma.user.update({ where: { id: portal.id }, data: { status: 'DISABLED' } });
+        await revokeSessions(portal.id);
+      }
+    } else if (body.isActive === true) {
+      const portal = await prisma.user.findUnique({ where: { studentId: existing.id }, select: { id: true } });
+      if (portal) {
+        await prisma.user.update({ where: { id: portal.id }, data: { status: 'ACTIVE' } });
+      }
+    }
     await audit(req, 'UPDATE_STUDENT', 'Student', existing.id);
     res.json({ student });
   })
@@ -218,6 +241,20 @@ schoolRouter.delete(
     await prisma.student.delete({ where: { id: existing.id } });
     await audit(req, 'DELETE_STUDENT', 'Student', existing.id);
     res.status(204).send();
+  })
+);
+
+schoolRouter.get(
+  '/teachers',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const teachers = await prisma.user.findMany({
+      where: { schoolId: req.tenantId!, role: 'TEACHER', status: { not: 'DISABLED' } },
+      select: { id: true, name: true, subject: true, status: true },
+      orderBy: { name: 'asc' },
+      take: 500,
+    });
+    res.json({ teachers });
   })
 );
 
@@ -408,6 +445,51 @@ schoolRouter.patch(
   })
 );
 
+schoolRouter.get(
+  '/attendance/summary',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const date = typeof req.query.date === 'string' ? req.query.date : todayIST();
+    if (!isRealIsoDate(date)) throw new AppError(400, 'date must be YYYY-MM-DD', 'VALIDATION_ERROR');
+    const [classes, records] = await Promise.all([
+      prisma.classSection.findMany({
+        where: { schoolId },
+        include: { classTeacher: { select: { name: true } }, _count: { select: { students: true } } },
+        orderBy: { name: 'asc' },
+        take: 500,
+      }),
+      prisma.attendanceRecord.groupBy({
+        by: ['classId', 'status'],
+        where: { schoolId, date },
+        _count: { _all: true },
+      }),
+    ]);
+    const counts = new Map<string, { present: number; absent: number }>();
+    for (const r of records) {
+      const cur = counts.get(r.classId) ?? { present: 0, absent: 0 };
+      if (r.status === 'PRESENT') cur.present = r._count._all;
+      else cur.absent = r._count._all;
+      counts.set(r.classId, cur);
+    }
+    res.json({
+      date,
+      summary: classes.map((c) => {
+        const st = counts.get(c.id);
+        return {
+          classId: c.id,
+          cls: c.name,
+          classTeacher: c.classTeacher?.name ?? '-',
+          total: c._count.students,
+          present: st ? st.present : null,
+          absent: st ? st.absent : null,
+          marked: Boolean(st),
+        };
+      }),
+    });
+  })
+);
+
 // ================================================================ Attendance
 schoolRouter.get(
   '/attendance',
@@ -458,10 +540,23 @@ schoolRouter.get(
     const schoolId = req.tenantId!;
     const { page, limit, skip } = parsePagination(req.query, 50, 200);
     const status = ['PAID', 'PARTIAL', 'DUE', 'OVERDUE'].includes(String(req.query.status)) ? (String(req.query.status) as 'PAID') : undefined;
-    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
-    const classId = typeof req.query.classId === 'string' ? req.query.classId : undefined;
-    const where: Prisma.FeeInvoiceWhereInput = { schoolId, ...(status ? { status } : {}), ...(month ? { month } : {}), ...(classId ? { student: { classId } } : {}) };
-    const [total, fees] = await Promise.all([
+    const month = typeof req.query.month === 'string' && req.query.month.trim() ? req.query.month.trim() : undefined;
+    const classId = typeof req.query.classId === 'string' && req.query.classId.trim() ? req.query.classId.trim() : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+    const where: Prisma.FeeInvoiceWhereInput = {
+      schoolId,
+      ...(status ? { status } : {}),
+      ...(month ? { month } : {}),
+      ...(classId || q
+        ? {
+            student: {
+              ...(classId ? { classId } : {}),
+              ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { admNo: { contains: q, mode: 'insensitive' } }] } : {}),
+            },
+          }
+        : {}),
+    };
+    const [total, fees, paidAgg, dueAgg, overdueCount] = await Promise.all([
       prisma.feeInvoice.count({ where }),
       prisma.feeInvoice.findMany({
         where,
@@ -470,8 +565,19 @@ schoolRouter.get(
         take: limit,
         skip,
       }),
+      prisma.feeInvoice.aggregate({ where: { schoolId }, _sum: { paid: true } }),
+      prisma.feeInvoice.aggregate({ where: { schoolId, status: { not: 'PAID' } }, _sum: { total: true, paid: true } }),
+      prisma.feeInvoice.count({ where: { schoolId, status: 'OVERDUE' } }),
     ]);
-    res.json({ fees, pagination: buildPageMeta(total, page, limit) });
+    res.json({
+      fees,
+      totals: {
+        collected: paidAgg._sum.paid ?? 0,
+        pending: Math.max(0, (dueAgg._sum.total ?? 0) - (dueAgg._sum.paid ?? 0)),
+        overdueCount,
+      },
+      pagination: buildPageMeta(total, page, limit),
+    });
   })
 );
 
@@ -549,6 +655,83 @@ schoolRouter.get(
   })
 );
 
+// ================================================================ Assignments (Principal + Clerk)
+schoolRouter.get(
+  '/assignments',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const { page, limit, skip } = parsePagination(req.query, 50, 200);
+    const classId = typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+    const where: Prisma.AssignmentWhereInput = { schoolId, ...(classId ? { classId } : {}) };
+    const [total, assignments] = await Promise.all([
+      prisma.assignment.count({ where }),
+      prisma.assignment.findMany({
+        where,
+        include: {
+          cls: { select: { id: true, name: true, _count: { select: { students: true } } } },
+          teacher: { select: { id: true, name: true } },
+          _count: { select: { submissions: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        skip,
+      }),
+    ]);
+    res.json({ assignments, pagination: buildPageMeta(total, page, limit) });
+  })
+);
+
+schoolRouter.post(
+  '/assignments',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const b = parseStrictBody(
+      z.object({ classId: id, title: z.string().trim().min(2).max(200), subject: z.string().trim().min(2).max(60), dueDate: isoDate, teacherId: id.optional() }),
+      req.body
+    );
+    const cls = await prisma.classSection.findFirst({ where: { id: b.classId, schoolId }, select: { id: true } });
+    if (!cls) throw new AppError(404, 'Class section not found', 'NOT_FOUND');
+    let resolvedTeacherId = b.teacherId;
+    if (resolvedTeacherId) {
+      await assertStaffInTenant(schoolId, [resolvedTeacherId]);
+    } else {
+      const alloc = await prisma.subjectAllocation.findFirst({ where: { schoolId, classId: cls.id, subject: b.subject }, select: { teacherId: true } });
+      resolvedTeacherId = alloc?.teacherId ?? req.auth!.sub;
+    }
+    const assignment = await prisma.assignment.create({
+      data: { schoolId, classId: cls.id, teacherId: resolvedTeacherId, title: b.title, subject: b.subject, dueDate: b.dueDate },
+      include: { cls: { select: { id: true, name: true, _count: { select: { students: true } } } }, teacher: { select: { id: true, name: true } }, _count: { select: { submissions: true } } },
+    });
+    res.status(201).json({ assignment });
+  })
+);
+
+schoolRouter.get(
+  '/assignments/:id/submissions',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const assignment = await prisma.assignment.findFirst({
+      where: { id: String(req.params.id), schoolId },
+      include: { cls: { select: { id: true, name: true } }, submissions: { select: { studentId: true, submittedAt: true } } },
+    });
+    if (!assignment) throw new AppError(404, 'Assignment not found', 'NOT_FOUND');
+    const students = await prisma.student.findMany({
+      where: { schoolId, classId: assignment.classId, isActive: true },
+      select: { id: true, roll: true, name: true },
+      orderBy: { roll: 'asc' },
+      take: 300,
+    });
+    const doneMap = new Map(assignment.submissions.map((s) => [s.studentId, s.submittedAt]));
+    res.json({
+      assignment: { id: assignment.id, title: assignment.title, subject: assignment.subject, cls: assignment.cls.name },
+      students: students.map((s) => ({ ...s, submitted: doneMap.has(s.id), submittedAt: doneMap.get(s.id) ?? null })),
+    });
+  })
+);
+
 // ================================================================ Notices / events / leaves / transport
 schoolRouter.get(
   '/notices',
@@ -595,6 +778,16 @@ schoolRouter.post(
     const b = parseStrictBody(z.object({ title: z.string().trim().min(2).max(160), date: isoDate, type: z.enum(['EVENT', 'HOLIDAY', 'EXAM', 'PTM']).default('EVENT') }), req.body);
     const event = await prisma.event.create({ data: { schoolId: req.tenantId!, ...b } });
     res.status(201).json({ event });
+  })
+);
+
+schoolRouter.delete(
+  '/events/:id',
+  can.comms,
+  asyncHandler(async (req, res) => {
+    const r = await prisma.event.deleteMany({ where: { id: String(req.params.id), schoolId: req.tenantId! } });
+    if (!r.count) throw new AppError(404, 'Event not found', 'NOT_FOUND');
+    res.status(204).send();
   })
 );
 
@@ -653,6 +846,16 @@ schoolRouter.post(
     );
     const route = await prisma.transportRoute.create({ data: { schoolId: req.tenantId!, ...b } });
     res.status(201).json({ route });
+  })
+);
+
+schoolRouter.delete(
+  '/routes/:id',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const r = await prisma.transportRoute.deleteMany({ where: { id: String(req.params.id), schoolId: req.tenantId! } });
+    if (!r.count) throw new AppError(404, 'Route not found', 'NOT_FOUND');
+    res.status(204).send();
   })
 );
 
@@ -745,5 +948,158 @@ schoolRouter.post(
     const r = await prisma.helpDeskTicket.updateMany({ where: { id: String(req.params.id), schoolId: req.tenantId! }, data: { status: 'RESOLVED', reply } });
     if (!r.count) throw new AppError(404, 'Ticket not found', 'NOT_FOUND');
     res.json({ ok: true });
+  })
+);
+
+// ================================================================ Heavy Reports (read replica + streamed CSV)
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+schoolRouter.get(
+  '/reports/fees',
+  can.fees,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const status = ['PAID', 'PARTIAL', 'DUE', 'OVERDUE'].includes(String(req.query.status)) ? (String(req.query.status) as 'PAID') : undefined;
+    const classId = typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+    const where: Prisma.FeeInvoiceWhereInput = { schoolId, ...(status ? { status } : {}), ...(classId ? { student: { classId } } : {}) };
+
+    if (req.query.format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="fee-report.csv"');
+      res.write('Adm No,Student,Class,Month,Total,Paid,Balance,Status,Due Date\n');
+      let cursor: string | undefined;
+      for (;;) {
+        const batch = await prismaRead.feeInvoice.findMany({
+          where,
+          include: { student: { select: { admNo: true, name: true, cls: { select: { name: true } } } } },
+          orderBy: { id: 'asc' },
+          take: 500,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!batch.length) break;
+        const lines = batch
+          .map((f) =>
+            [f.student.admNo, f.student.name, f.student.cls.name, f.month, f.total, f.paid, Math.max(0, f.total - f.paid), f.status, f.dueDate]
+              .map(csvCell)
+              .join(',')
+          )
+          .join('\n');
+        res.write(lines + '\n');
+        cursor = batch[batch.length - 1].id;
+      }
+      return res.end();
+    }
+
+    const { page, limit, skip } = parsePagination(req.query, 50, 200);
+    const [total, rows] = await Promise.all([
+      prismaRead.feeInvoice.count({ where }),
+      prismaRead.feeInvoice.findMany({
+        where,
+        include: { student: { select: { admNo: true, name: true, cls: { select: { name: true } } } } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit,
+        skip,
+      }),
+    ]);
+    res.json({ rows, pagination: buildPageMeta(total, page, limit) });
+  })
+);
+
+schoolRouter.get(
+  '/reports/defaulters',
+  can.fees,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const classId = typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+    const where: Prisma.FeeInvoiceWhereInput = { schoolId, status: { in: ['DUE', 'PARTIAL', 'OVERDUE'] }, ...(classId ? { student: { classId } } : {}) };
+
+    if (req.query.format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="fee-defaulters.csv"');
+      res.write('Adm No,Student,Class,Month,Pending,Status,Due Date\n');
+      let cursor: string | undefined;
+      for (;;) {
+        const batch = await prismaRead.feeInvoice.findMany({
+          where,
+          include: { student: { select: { admNo: true, name: true, cls: { select: { name: true } } } } },
+          orderBy: { id: 'asc' },
+          take: 500,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!batch.length) break;
+        res.write(
+          batch
+            .map((f) => [f.student.admNo, f.student.name, f.student.cls.name, f.month, Math.max(0, f.total - f.paid), f.status, f.dueDate].map(csvCell).join(','))
+            .join('\n') + '\n'
+        );
+        cursor = batch[batch.length - 1].id;
+      }
+      return res.end();
+    }
+
+    const { page, limit, skip } = parsePagination(req.query, 50, 200);
+    const [total, rows] = await Promise.all([
+      prismaRead.feeInvoice.count({ where }),
+      prismaRead.feeInvoice.findMany({
+        where,
+        include: { student: { select: { admNo: true, name: true, guardianPhone: true, cls: { select: { name: true } } } } },
+        orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+        take: limit,
+        skip,
+      }),
+    ]);
+    res.json({ rows, pagination: buildPageMeta(total, page, limit) });
+  })
+);
+
+schoolRouter.get(
+  '/reports/attendance',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : todayIST();
+    if (!isRealIsoDate(date)) throw new AppError(400, 'date must be YYYY-MM-DD', 'VALIDATION_ERROR');
+    const classId = typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+    const classes = await prismaRead.classSection.findMany({
+      where: { schoolId, ...(classId ? { id: classId } : {}) },
+      include: { _count: { select: { students: true } } },
+      orderBy: { name: 'asc' },
+      take: 500,
+    });
+    const grouped = await prismaRead.attendanceRecord.groupBy({
+      by: ['classId', 'status'],
+      where: { schoolId, date, ...(classId ? { classId } : {}) },
+      _count: { _all: true },
+    });
+    const map = new Map<string, { present: number; absent: number }>();
+    for (const g of grouped) {
+      const cur = map.get(g.classId) ?? { present: 0, absent: 0 };
+      if (g.status === 'PRESENT') cur.present = g._count._all;
+      else cur.absent = g._count._all;
+      map.set(g.classId, cur);
+    }
+    const rows = classes.map((c) => {
+      const m = map.get(c.id) ?? { present: 0, absent: 0 };
+      const totalMarked = m.present + m.absent;
+      return {
+        classId: c.id,
+        className: c.name,
+        students: c._count.students,
+        present: m.present,
+        absent: m.absent,
+        pct: totalMarked ? Math.round((m.present / totalMarked) * 100) : 0,
+      };
+    });
+
+    if (req.query.format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="attendance-report.csv"');
+      res.write('Class,Total Students,Present,Absent,Attendance %\n');
+      for (const r of rows) {
+        res.write([r.className, r.students, r.present, r.absent, `${r.pct}%`].map(csvCell).join(',') + '\n');
+      }
+      return res.end();
+    }
+    res.json({ date, rows });
   })
 );

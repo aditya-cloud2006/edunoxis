@@ -14,7 +14,7 @@ import { env } from '../config/env.js';
 import { assertStrongPassword, hashPassword, hmacHex, normalizePhone, otpKey, randomDigits, safeEqualHex, verifyPassword } from '../lib/security.js';
 import { assertSchoolUsable, checkPasswordWithLockout, markLoggedIn, publicSchool, publicUser, revokeSessions, sessionFor, STAFF_ROLES } from '../lib/session.js';
 import { nextSeq } from '../lib/sequence.js';
-import { logger } from '../lib/logger.js';
+import { enqueueSms } from '../lib/smsQueue.js';
 
 export const publicRouter = Router();
 
@@ -157,16 +157,13 @@ publicRouter.post(
           await redis.multi().set(k, hmacHex(otpKey(), `${school.id}:${phone}:${otp}`), 'EX', 300).del(`otpatt:${school.id}:${phone}`).exec();
         }
         if (env.SMS_WEBHOOK_URL) {
-          const ac = new AbortController();
-          const t = setTimeout(() => ac.abort(), 5000);
-          await fetch(env.SMS_WEBHOOK_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone, otp, schoolCode: school.code, studentName: child.name }),
-            signal: ac.signal,
-          })
-            .catch((e) => logger.warn('sms_webhook_failed', { err: String(e) }))
-            .finally(() => clearTimeout(t));
+          await enqueueSms({
+            kind: 'OTP',
+            phone,
+            otp,
+            schoolCode: school.code,
+            studentName: child.name,
+          });
         }
         if (useDemo) res.locals.demoOtp = otp;
       })()
@@ -506,6 +503,68 @@ publicRouter.post(
     });
     await recordAudit({ schoolId: school.id, actorId: admin.id, actorRole: 'PRINCIPAL', action: 'GOOGLE_SIGNUP_INSTITUTION', entity: 'School', entityId: school.id });
     res.status(201).json({ ...sessionFor(admin, school), school: { ...publicSchool(school), expiryDate: school.expiryDate } });
+  })
+);
+
+const activateUserSchema = z.object({
+  schoolCode: schoolCodeField,
+  role: z.enum(['student', 'teacher']),
+  code: z.string().trim().min(2).max(80),
+  phone: phoneField,
+  email: z.string().trim().email().max(160).optional(),
+});
+
+publicRouter.post(
+  '/auth/activate-user',
+  asyncHandler(async (req, res) => {
+    const body = parseStrictBody(activateUserSchema, req.body);
+    await mapRedisDown(
+      (async () => {
+        const n = await bumpCounter(`cap:act:${req.ip}`, 3600);
+        if (n > 20) throw new AppError(429, 'Too many attempts, please try later', 'RATE_LIMITED');
+      })()
+    );
+    const phone = normalizePhone(body.phone);
+    if (phone.length !== 10) throw new AppError(400, 'Enter a valid 10 digit mobile number', 'VALIDATION_ERROR');
+    const school = await findSchoolByCode(body.schoolCode);
+    if (!school) throw new AppError(404, 'Matching account record not found', 'NOT_FOUND');
+    assertSchoolUsable(school);
+
+    if (body.role === 'teacher') {
+      const user = await prisma.user.findFirst({
+        where: { schoolId: school.id, role: 'TEACHER', username: body.code.toLowerCase(), phone: { endsWith: phone } },
+      });
+      if (!user || user.status === 'DISABLED') throw new AppError(404, 'Matching teacher record not found', 'NOT_FOUND');
+      if (body.email && !user.email) {
+        await prisma.user.update({ where: { id: user.id }, data: { email: body.email.toLowerCase() } });
+      }
+      return res.json({ activated: true, role: 'TEACHER', name: user.name, school: publicSchool(school) });
+    }
+
+    const student = await prisma.student.findFirst({
+      where: { schoolId: school.id, admNo: body.code.toUpperCase(), guardianPhone: { endsWith: phone }, isActive: true },
+      include: { portalUser: true },
+    });
+    if (!student) throw new AppError(404, 'Matching student record not found', 'NOT_FOUND');
+    const portalUser =
+      student.portalUser ??
+      (await prisma.user.upsert({
+        where: { schoolId_username: { schoolId: school.id, username: `parent.${student.admNo.toLowerCase()}` } },
+        update: {},
+        create: {
+          schoolId: school.id,
+          role: 'STUDENT_PARENT',
+          name: student.guardianName,
+          username: `parent.${student.admNo.toLowerCase()}`,
+          phone: student.guardianPhone,
+          passwordHash: '',
+          studentId: student.id,
+        },
+      }));
+    if (body.email && !portalUser.email) {
+      await prisma.user.update({ where: { id: portalUser.id }, data: { email: body.email.toLowerCase() } });
+    }
+    return res.json({ activated: true, role: 'STUDENT_PARENT', name: student.name, school: publicSchool(school) });
   })
 );
 

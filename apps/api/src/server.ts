@@ -31,15 +31,17 @@ if (cluster.isPrimary && WORKER_COUNT > 1) {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 } else {
-  const { prisma } = await import('./lib/prisma.js');
+  const { prisma, prismaRead } = await import('./lib/prisma.js');
   const { connectRedisQuick, disconnectRedis } = await import('./lib/redis.js');
   const { startMaintenanceLoop } = await import('./lib/maintenance.js');
+  const { startSmsQueue, closeSmsQueue } = await import('./lib/smsQueue.js');
 
   const redisOk = await connectRedisQuick(2000);
   if (env.isProd && !redisOk) {
     logger.error('redis_required_in_production');
     process.exit(1);
   }
+  if (redisOk) startSmsQueue();
   const { createApp } = await import('./app.js');
   const app = createApp();
 
@@ -57,7 +59,9 @@ if (cluster.isPrimary && WORKER_COUNT > 1) {
     logger.info('shutdown', { signal, pid: process.pid });
     stopMaintenance();
     server.close(async () => {
+      await closeSmsQueue().catch(() => undefined);
       await disconnectRedis().catch(() => undefined);
+      if (prismaRead !== prisma) await prismaRead.$disconnect().catch(() => undefined);
       await prisma.$disconnect().catch(() => undefined);
       process.exit(0);
     });

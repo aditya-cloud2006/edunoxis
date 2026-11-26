@@ -90,6 +90,11 @@ enum FeeOrderStatus {
   FAILED
 }
 
+enum FileStatus {
+  PENDING
+  READY
+}
+
 // =========================================================
 // PART 1: Platform Owner / SaaS Control Plane
 // =========================================================
@@ -143,6 +148,7 @@ model School {
   helpdeskTickets  HelpDeskTicket[]
   diaryEntries     DiaryEntry[]
   auditLogs        AuditLog[]
+  files            File[]
 }
 
 model SubscriptionInvoice {
@@ -290,6 +296,7 @@ model Student {
   guardianName  String
   guardianPhone String
   attendancePct Int             @default(100)
+  isActive      Boolean         @default(true)
   routeId       String?
   route         TransportRoute? @relation(fields: [routeId], references: [id], onDelete: SetNull)
   createdAt     DateTime        @default(now())
@@ -309,6 +316,7 @@ model Student {
   @@index([schoolId, classId])
   @@index([schoolId, classId, roll])
   @@index([schoolId, guardianPhone])
+  @@index([schoolId, isActive])
 }
 
 model AttendanceRecord {
@@ -588,4 +596,21 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([schoolId, createdAt])
+}
+
+model File {
+  id           String     @id @default(cuid())
+  schoolId     String
+  school       School     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  uploadedById String
+  category     String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  objectKey    String
+  status       FileStatus @default(PENDING)
+  createdAt    DateTime   @default(now())
+
+  @@unique([schoolId, objectKey])
+  @@index([schoolId, category])
 }

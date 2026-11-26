@@ -10,11 +10,14 @@ import { errorHandler } from './lib/errors.js';
 import { prisma } from './lib/prisma.js';
 import { getRedis } from './lib/redis.js';
 import { logger } from './lib/logger.js';
+import { metricsMiddleware, renderMetrics } from './lib/metrics.js';
+import { safeEqualHex } from './lib/security.js';
 import { publicRouter } from './routes/public.routes.js';
 import { superRouter } from './routes/super.routes.js';
 import { schoolRouter } from './routes/school.routes.js';
 import { teacherRouter } from './routes/teacher.routes.js';
 import { studentRouter } from './routes/student.routes.js';
+import { filesRouter } from './routes/files.routes.js';
 import { webhookRouter } from './routes/webhook.routes.js';
 
 export function createApp() {
@@ -31,11 +34,12 @@ export function createApp() {
     res.setHeader('X-Request-Id', req.id);
     const started = process.hrtime.bigint();
     res.on('finish', () => {
-      if (req.path === '/health') return;
+      if (req.path === '/health' || req.path === '/metrics') return;
       logger.info('http', { reqId: req.id, method: req.method, path: req.path, status: res.statusCode, ms: Number((process.hrtime.bigint() - started) / 1_000_000n), ip: req.ip });
     });
     next();
   });
+  app.use(metricsMiddleware);
 
   app.use(helmet());
   app.use(compression());
@@ -64,6 +68,24 @@ export function createApp() {
     } catch {
       res.status(503).json({ status: 'not_ready' });
     }
+  });
+  app.get('/metrics', async (req, res) => {
+    const ip = (req.ip || '').replace(/^::ffff:/, '');
+    const isLocal = ip === '127.0.0.1' || ip === '::1';
+    if (env.METRICS_TOKEN) {
+      const authHeader = req.headers.authorization;
+      const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const headerTok = String(req.headers['x-metrics-token'] || '');
+      const supplied = bearer || headerTok;
+      if (!supplied || !safeEqualHex(supplied, env.METRICS_TOKEN)) {
+        return res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+      }
+    } else if (env.isProd && !isLocal && !env.superAdminIps.includes(ip)) {
+      return res.status(403).json({ error: 'Metrics restricted to internal network', code: 'IP_NOT_ALLOWED' });
+    }
+    const m = await renderMetrics();
+    res.setHeader('Content-Type', m.contentType);
+    return res.send(m.body);
   });
 
   // ---- Payment webhook: raw body (HMAC) so it MUST be mounted before express.json ----
@@ -124,6 +146,7 @@ export function createApp() {
   app.use('/api/v1/school', schoolRouter);
   app.use('/api/v1/teacher', teacherRouter);
   app.use('/api/v1/student', studentRouter);
+  app.use('/api/v1/files', filesRouter);
 
   app.use((_req, res) => res.status(404).json({ error: 'Route not found', code: 'NOT_FOUND' }));
   app.use(errorHandler);

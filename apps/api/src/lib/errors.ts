@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger } from './logger.js';
+import { captureErrorToSentry } from './sentry.js';
 
 export class AppError extends Error {
   constructor(
@@ -53,6 +54,11 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     method: req.method,
     path: req.originalUrl.split('?')[0],
     err: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : String(err),
+  });
+  captureErrorToSentry(err, {
+    reqId: (req as Request & { id?: string }).id,
+    method: req.method,
+    path: req.originalUrl.split('?')[0],
   });
   return res.status(500).json({ error: 'Internal server error', code: 'INTERNAL_ERROR', reqId: (req as Request & { id?: string }).id });
 }
