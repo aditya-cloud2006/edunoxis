@@ -1,34 +1,10 @@
 import 'package:flutter/material.dart';
-import '../data/seed_data.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import '../data/models.dart';
 import '../state/erp_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import 'detail_screens.dart';
-
-class _ServiceDef {
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-  const _ServiceDef(this.label, this.icon, this.onTap);
-}
-
-List<_ServiceDef> _buildServices(BuildContext context, ValueChanged<int>? onSwitchTab) {
-  void open(Widget page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
-  return [
-    _ServiceDef('Attendance', Icons.calendar_month_outlined, () => onSwitchTab?.call(1)),
-    _ServiceDef('Fees', Icons.currency_rupee, () => onSwitchTab?.call(2)),
-    _ServiceDef('Homework', Icons.edit_note, () => onSwitchTab?.call(3)),
-    _ServiceDef('Results', Icons.star_outline, () => open(const ResultsScreen())),
-    _ServiceDef('Timetable', Icons.schedule, () => open(const TimetableScreen())),
-    _ServiceDef('Diary', Icons.menu_book_outlined, () => open(const DiaryScreen())),
-    _ServiceDef('Leave', Icons.event_busy_outlined, () => open(const LeaveScreen())),
-    _ServiceDef('Transport', Icons.directions_bus_outlined, () => open(const TransportScreen())),
-    _ServiceDef('Library', Icons.local_library_outlined, () => open(const LibraryScreen())),
-    _ServiceDef('Events', Icons.event_outlined, () => open(const EventsScreen())),
-    _ServiceDef('Help Desk', Icons.support_agent_outlined, () => open(const HelpDeskScreen())),
-    _ServiceDef('Notices', Icons.campaign_outlined, () => open(const NoticesScreen())),
-  ];
-}
 
 class HomeTab extends StatelessWidget {
   final ValueChanged<int> onSwitchTab;
@@ -40,456 +16,367 @@ class HomeTab extends StatelessWidget {
     final store = ErpScope.of(context);
     final student = store.currentStudent!;
     final c = ErpColors.of(context);
-    final todayPeriods = timetableForDay(2).take(3).toList();
-    final notices = store.visibleNotices;
-    final services = _buildServices(context, onSwitchTab);
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        HeroBanner(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Welcome back,', style: TextStyle(color: Colors.white70, fontSize: 12)),
-              const SizedBox(height: 2),
-              Text(student.guardian, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text('Daily summary for ${student.name}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: AppCard(
-                onTap: () => onSwitchTab(1),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Attendance', style: TextStyle(color: c.muted, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text('${student.attendance}%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-              ),
+    final services = [
+      ('Attendance', Icons.calendar_month, () => onSwitchTab(1)),
+      ('Fees', Icons.currency_rupee, () => onSwitchTab(2)),
+      ('Homework', Icons.edit_note, () => onSwitchTab(3)),
+      ('Results', Icons.bar_chart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ResultsScreen()))),
+      ('Timetable', Icons.schedule, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TimetableScreen()))),
+      ('Diary', Icons.menu_book, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiaryScreen()))),
+      ('Leave', Icons.event_busy, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaveScreen()))),
+      ('Transport', Icons.directions_bus, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TransportScreen()))),
+      ('Library', Icons.local_library, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LibraryScreen()))),
+      ('Events', Icons.celebration, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EventsScreen()))),
+      ('Help Desk', Icons.support_agent, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpDeskScreen()))),
+      ('Notices', Icons.campaign, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NoticesScreen()))),
+    ];
+
+    // Explicitly NO fee figures on Home overview; Fees have their dedicated tab.
+    return RefreshIndicator(
+      onRefresh: store.loadStudentDashboard,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          HeroBanner(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(store.schoolName, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                const SizedBox(height: 2),
+                Text(student.guardianName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
+                const SizedBox(height: 4),
+                Text('Adm No ${student.admNo} · Class Teacher: ${student.classTeacherName}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+              ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: AppCard(
-                onTap: () => onSwitchTab(3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Pending Homework', style: TextStyle(color: c.muted, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text('${store.pendingHomeworkCount}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: services.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 4,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 1.0,
           ),
-          itemBuilder: (context, i) {
-            final svc = services[i];
-            return AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              onTap: svc.onTap,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(svc.icon, color: c.red, size: 22),
-                  const SizedBox(height: 5),
-                  Text(svc.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
-                ],
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 14),
+          Row(
             children: [
-              Row(
-                children: [
-                  const Expanded(child: Text("Today's Classes", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TimetableScreen())),
-                    child: Text('Full schedule →', style: TextStyle(color: c.muted, fontSize: 12)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              for (var i = 0; i < todayPeriods.length; i++) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
+              Expanded(
+                child: AppCard(
+                  onTap: () => onSwitchTab(1),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SizedBox(width: 48, child: Text(todayPeriods[i].time, style: TextStyle(color: c.muted, fontSize: 12))),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(todayPeriods[i].subject, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            Text(todayPeriods[i].teacher, style: TextStyle(color: c.muted, fontSize: 12)),
-                          ],
-                        ),
-                      ),
+                      Text('Attendance', style: TextStyle(color: c.muted, fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('${student.attendancePct}%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                     ],
                   ),
                 ),
-                if (i < todayPeriods.length - 1) const Divider(),
-              ],
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AppCard(
+                  onTap: () => onSwitchTab(3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Pending Homework', style: TextStyle(color: c.muted, fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('${store.pendingHomeworkCount}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
-        ),
-        if (notices.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          AppCard(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NoticesScreen())),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Latest Notice', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                Text(notices.first.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(notices.first.date, style: TextStyle(color: c.muted, fontSize: 12)),
-              ],
-            ),
+          const SizedBox(height: 16),
+          GridView.count(
+            crossAxisCount: 4,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            children: services.map((s) {
+              return AppCard(
+                padding: const EdgeInsets.all(8),
+                onTap: s.$3,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(s.$2, color: c.red, size: 22),
+                    const SizedBox(height: 4),
+                    Text(s.$1, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              );
+            }).toList(),
           ),
+          const SizedBox(height: 16),
+          const Text('Recent Notices', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          if (store.visibleNotices.isEmpty)
+            AppCard(child: Text('No notices available.', style: TextStyle(color: c.muted)))
+          else
+            ...store.visibleNotices.map((n) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: AppCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [Expanded(child: Text(n.title, style: const TextStyle(fontWeight: FontWeight.w700))), StatusBadge(n.audience)]),
+                        const SizedBox(height: 4),
+                        Text(n.body, style: TextStyle(color: c.muted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                )),
         ],
-      ],
+      ),
     );
   }
 }
 
-class AttendanceTab extends StatelessWidget {
+class AttendanceTab extends StatefulWidget {
   const AttendanceTab({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final c = ErpColors.of(context);
-    const absentDays = {5, 12, 19};
-    const dayHeaders = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text('Attendance · November 2026', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Expanded(
-              child: AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Present', style: TextStyle(fontSize: 12)),
-                    SizedBox(height: 4),
-                    Text('18 days', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Absent', style: TextStyle(color: c.muted, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text('3 days', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c.red)),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
-                children: [
-                  Expanded(child: Text('Today ($todayLabel)', style: TextStyle(fontSize: 12))),
-                  StatusBadge('Present'),
-                ],
-              ),
-              const SizedBox(height: 12),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: 37,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 7,
-                  mainAxisSpacing: 6,
-                  crossAxisSpacing: 6,
-                ),
-                itemBuilder: (_, idx) {
-                  if (idx < 7) {
-                    return Center(
-                      child: Text(dayHeaders[idx], style: TextStyle(color: c.muted, fontSize: 11, fontWeight: FontWeight.w600)),
-                    );
-                  }
-                  final day = idx - 6;
-                  final sunday = (day - 1) % 7 == 0;
-                  final isAbsent = absentDays.contains(day);
-                  final isFuture = day > 25;
-
-                  Color bg = c.panel2;
-                  Color fg = c.text;
-                  BoxBorder? border;
-                  if (sunday) {
-                    bg = Colors.transparent;
-                    fg = c.muted;
-                  } else if (!isFuture && isAbsent) {
-                    bg = c.red;
-                    fg = c.onRed;
-                  } else if (!isFuture) {
-                    border = Border.all(color: c.border);
-                  }
-
-                  return Container(
-                    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8), border: border),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '$day',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: isAbsent ? FontWeight.w700 : FontWeight.w500,
-                        color: fg,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 10),
-              Text('Red = Absent · Outlined = Present · Dimmed = Holiday', style: TextStyle(color: c.muted, fontSize: 11)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton(
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LeaveScreen())),
-          child: const Text('Apply for Leave'),
-        ),
-      ],
-    );
-  }
+  State<AttendanceTab> createState() => _AttendanceTabState();
 }
 
-class FeesTab extends StatelessWidget {
-  const FeesTab({super.key});
+class _AttendanceTabState extends State<AttendanceTab> {
+  bool _loading = true;
+  String? _error;
 
-  void _showReceipt(BuildContext context, String studentName, String cls, String month, int amount, String mode, String receiptNo) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Receipt · ${receiptNo.isEmpty ? 'RCP' : receiptNo}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(schoolName, style: TextStyle(fontWeight: FontWeight.w700)),
-            const Text(schoolCity, style: TextStyle(fontSize: 12)),
-            const SizedBox(height: 10),
-            KeyValueRow(label: 'Student', value: '$studentName ($cls)'),
-            KeyValueRow(label: 'Month', value: month),
-            KeyValueRow(label: 'Paid Amount', value: formatRupee(amount)),
-            KeyValueRow(label: 'Payment Mode', value: mode, showDivider: false),
-          ],
-        ),
-        actions: [
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
-        ],
-      ),
-    );
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  void _openPayDialog(BuildContext context, int due) {
-    var mode = 'UPI';
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Online Fee Payment'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Payable Amount: ${formatRupee(due)}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: mode,
-                decoration: const InputDecoration(labelText: 'Payment Method'),
-                items: ['UPI', 'Debit / Credit Card', 'NetBanking']
-                    .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                    .toList(),
-                onChanged: (v) => setState(() => mode = v ?? 'UPI'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () {
-                final store = ErpScope.of(context);
-                final rcp = store.payCurrentFee(mode);
-                Navigator.of(ctx).pop();
-                showToast(context, 'Fee payment successful');
-                final s = store.currentStudent!;
-                _showReceipt(context, s.name, s.cls, rcp.month, rcp.paid, rcp.mode, rcp.receiptNo);
-              },
-              child: Text('Pay ${formatRupee(due)}'),
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      await ErpScope.of(context).loadStudentAttendance();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final student = store.currentStudent!;
-    final fee = store.myFee;
-    final c = ErpColors.of(context);
-    final due = fee.total - fee.paid;
-    final isPaid = fee.status == 'Paid' || due <= 0;
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: TextButton(onPressed: _load, child: Text('Retry: $_error')));
+    if (store.attendanceRecords.isEmpty) return const Center(child: Text('No attendance records yet.'));
 
-    const history = [
-      ('October 2026', 4500, 'UPI', 'RCP-2491'),
-      ('September 2026', 4500, 'Card', 'RCP-2380'),
-      ('August 2026', 4500, 'UPI', 'RCP-2214'),
-    ];
-
-    return ListView(
+    return ListView.builder(
       padding: const EdgeInsets.all(16),
-      children: [
-        const Text('Fees & Receipts', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 12),
-        HeroBanner(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(fee.month, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              const SizedBox(height: 4),
-              Text(
-                isPaid ? 'All Dues Cleared' : '${formatRupee(due)} Due',
-                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                isPaid ? 'Paid via ${fee.mode}' : 'Due Date: ${fee.due}',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-        if (!isPaid) ...[
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: () => _openPayDialog(context, due),
-            child: const Text('Pay Now (UPI / Card)'),
-          ),
-        ],
-        const SizedBox(height: 12),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Payment History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              if (fee.paid > 0) ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(fee.month, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${formatRupee(fee.paid)} · View Receipt', style: TextStyle(color: c.muted, fontSize: 12)),
-                  trailing: StatusBadge(fee.status),
-                  onTap: () => _showReceipt(context, student.name, student.cls, fee.month, fee.paid, fee.mode, fee.receiptNo),
-                ),
-                const Divider(),
+      itemCount: store.attendanceRecords.length,
+      itemBuilder: (_, idx) {
+        final rec = store.attendanceRecords[idx];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: AppCard(
+            child: Row(
+              children: [
+                Expanded(child: Text(rec['date'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600))),
+                StatusBadge(rec['status'] ?? ''),
               ],
-              for (var i = 0; i < history.length; i++) ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(history[i].$1, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${formatRupee(history[i].$2)} · Receipt PDF', style: TextStyle(color: c.muted, fontSize: 12)),
-                  trailing: const StatusBadge('Paid'),
-                  onTap: () => _showReceipt(context, student.name, student.cls, history[i].$1, history[i].$2, history[i].$3, history[i].$4),
-                ),
-                if (i < history.length - 1) const Divider(),
-              ],
-            ],
+            ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
 
-class HomeworkTab extends StatelessWidget {
+class FeesTab extends StatefulWidget {
+  const FeesTab({super.key});
+
+  @override
+  State<FeesTab> createState() => _FeesTabState();
+}
+
+class _FeesTabState extends State<FeesTab> {
+  bool _loading = true;
+  String? _error;
+  Razorpay? _razorpay;
+
+  @override
+  void initState() {
+    super.initState();
+    _razorpay = Razorpay();
+    _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaymentSuccess);
+    _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _onPaymentError);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _razorpay?.clear();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      await ErpScope.of(context).loadStudentFees();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _onPaymentSuccess(PaymentSuccessResponse res) async {
+    if (!mounted) return;
+    final store = ErpScope.of(context);
+    try {
+      final receiptNo = await store.verifyFeePayment(
+        orderId: res.orderId ?? '',
+        paymentId: res.paymentId ?? '',
+        signature: res.signature ?? '',
+      );
+      if (mounted) showToast(context, 'Paid! Receipt $receiptNo');
+    } catch (e) {
+      if (mounted) showToast(context, e.toString());
+    }
+  }
+
+  void _onPaymentError(PaymentFailureResponse res) {
+    if (!mounted) return;
+    showToast(context, res.message ?? 'Payment cancelled or failed');
+  }
+
+  Future<void> _payOnline(FeeInvoice fee) async {
+    final store = ErpScope.of(context);
+    final st = store.currentStudent;
+    try {
+      final order = await store.createFeeOrder(fee.id);
+      _razorpay?.open({
+        'key': order['keyId'] ?? store.razorpayKeyId ?? '',
+        'amount': ((order['amount'] as num?)?.toInt() ?? fee.balance) * 100,
+        'currency': order['currency'] ?? 'INR',
+        'name': store.schoolName,
+        'description': '${fee.month} Fee Invoice',
+        'order_id': order['orderId'],
+        'prefill': {'name': st?.guardianName ?? '', 'contact': st?.guardianPhone ?? ''},
+        'theme': {'color': '#e11d2e'},
+      });
+    } catch (e) {
+      if (mounted) showToast(context, e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ErpScope.of(context);
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: TextButton(onPressed: _load, child: Text('Retry: $_error')));
+    if (store.fees.isEmpty) return const Center(child: Text('No fee invoices issued yet.'));
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: store.fees.map((f) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [Expanded(child: Text(f.month, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))), StatusBadge(f.status)]),
+                  const SizedBox(height: 8),
+                  KeyValueRow(label: 'Total Fee', value: formatRupee(f.total)),
+                  KeyValueRow(label: 'Paid', value: formatRupee(f.paid)),
+                  KeyValueRow(label: 'Balance Due', value: formatRupee(f.balance), showDivider: f.payments.isNotEmpty),
+                  for (final p in f.payments)
+                    KeyValueRow(label: 'Receipt ${p.receiptNo} (${p.mode})', value: formatRupee(p.amount), showDivider: false),
+                  if (f.balance > 0 && store.onlinePaymentsEnabled) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => _payOnline(f),
+                        child: Text('Pay ${formatRupee(f.balance)} Online'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class HomeworkTab extends StatefulWidget {
   const HomeworkTab({super.key});
 
   @override
+  State<HomeworkTab> createState() => _HomeworkTabState();
+}
+
+class _HomeworkTabState extends State<HomeworkTab> {
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      await ErpScope.of(context).loadStudentHomework();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final list = store.myHomework;
     final c = ErpColors.of(context);
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: TextButton(onPressed: _load, child: Text('Retry: $_error')));
+    if (store.homework.isEmpty) return const Center(child: Text('No homework assigned yet.'));
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text('Homework', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 12),
-        if (list.isEmpty)
-          AppCard(child: Text('No homework assigned right now.', style: TextStyle(color: c.muted))),
-        for (final hw in list) ...[
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: store.homework.map((hw) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
                     Expanded(child: Text(hw.title, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    const SizedBox(width: 8),
-                    StatusBadge(hw.status),
+                    StatusBadge(hw.submittedByMe ? 'SUBMITTED' : 'PENDING'),
+                  ]),
+                  const SizedBox(height: 4),
+                  Text('${hw.subject} · Due ${hw.dueDate} · ${hw.teacherName}', style: TextStyle(color: c.muted, fontSize: 12)),
+                  if (!hw.submittedByMe) ...[
+                    const SizedBox(height: 10),
+                    FilledButton.tonal(
+                      onPressed: () async {
+                        await store.submitHomework(hw.id);
+                        if (context.mounted) showToast(context, 'Marked submitted');
+                      },
+                      child: const Text('Mark Submitted'),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                Text('${hw.subject} · ${hw.teacher} · Due ${hw.due}', style: TextStyle(color: c.muted, fontSize: 12)),
-                if (hw.status != 'Submitted') ...[
-                  const SizedBox(height: 10),
-                  FilledButton(
-                    onPressed: () {
-                      store.submitHomework(hw.id);
-                      showToast(context, 'Homework submitted');
-                    },
-                    child: const Text('Upload & Submit'),
-                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-        ],
-      ],
+          );
+        }).toList(),
+      ),
     );
   }
 }
@@ -501,47 +388,39 @@ class MoreTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = ErpColors.of(context);
-    final services = [
-      ..._buildServices(context, onSwitchTab),
-      _ServiceDef(
-        'Profile',
-        Icons.person_outline,
-        () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileScreen())),
-      ),
+    final store = ErpScope.of(context);
+    final items = [
+      ('Exam Results', Icons.bar_chart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ResultsScreen()))),
+      ('Timetable', Icons.schedule, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TimetableScreen()))),
+      ('Diary Remarks', Icons.menu_book, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiaryScreen()))),
+      ('Leave Requests', Icons.event_busy, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaveScreen()))),
+      ('Transport Bus', Icons.directions_bus, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TransportScreen()))),
+      ('Library Books', Icons.local_library, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LibraryScreen()))),
+      ('School Events', Icons.celebration, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EventsScreen()))),
+      ('Help Desk', Icons.support_agent, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpDeskScreen()))),
+      ('Notices', Icons.campaign, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NoticesScreen()))),
     ];
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('All Services', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: services.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 4,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 1.0,
-          ),
-          itemBuilder: (context, i) {
-            final svc = services[i];
-            return AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              onTap: svc.onTap,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+        for (final it in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: AppCard(
+              onTap: it.$3,
+              child: Row(
                 children: [
-                  Icon(svc.icon, color: c.red, size: 22),
-                  const SizedBox(height: 5),
-                  Text(svc.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
+                  Icon(it.$2),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(it.$1, style: const TextStyle(fontWeight: FontWeight.w600))),
+                  const Icon(Icons.chevron_right),
                 ],
               ),
-            );
-          },
-        ),
+            ),
+          ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(onPressed: store.signOut, icon: const Icon(Icons.logout), label: const Text('Sign Out')),
       ],
     );
   }

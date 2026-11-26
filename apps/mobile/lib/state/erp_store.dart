@@ -1,118 +1,123 @@
 import 'package:flutter/material.dart';
-import '../data/seed_data.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../data/models.dart';
 import '../services/api_client.dart';
 
-class AttendanceDaySummary {
-  final String dateIso;
-  final String dateLabel;
-  final int presentCount;
-  final int absentCount;
-  final int totalCount;
-  final Map<int, String> marks;
-
-  const AttendanceDaySummary({
-    required this.dateIso,
-    required this.dateLabel,
-    required this.presentCount,
-    required this.absentCount,
-    required this.totalCount,
-    required this.marks,
-  });
-
-  int get pct => totalCount == 0 ? 0 : ((presentCount / totalCount) * 100).round();
-}
-
-/// Reactive application store supporting both Student/Parent and Teacher workflows
-/// with live multi-tenant backend integration and offline demo fallback.
 class ErpStore extends ChangeNotifier {
-  final ErpApiClient _api = ErpApiClient();
+  static const _tokenKey = 'edunoxis_auth_token';
+  static const _roleKey = 'edunoxis_auth_role';
+  static const _schoolKey = 'edunoxis_school_name';
+
+  final ErpApiClient api;
+  final FlutterSecureStorage? _storage;
+
   ThemeMode _themeMode = ThemeMode.light;
-  String _schoolCode = 'SVM-01';
-  String _activeSchoolName = schoolName;
-  Student? _currentStudent;
-  TeacherUser? _currentTeacher;
+  bool _restoring = false;
+  bool _mustChangePassword = false;
+  String? _role;
+  String _userName = '';
+  String _schoolName = '';
+  String? _error;
 
-  List<FeeRecord> _fees = List.of(seedFees);
-  List<HomeworkItem> _homework = List.of(seedHomework);
-  List<DiaryNote> _diary = List.of(seedDiary);
-  List<LeaveRequest> _leaves = List.of(seedLeaves);
-  List<HelpDeskTicket> _tickets = List.of(seedTickets);
-  final List<StaffLeaveItem> _staffLeaves = [
-    const StaffLeaveItem(
-      id: 1,
-      teacherName: 'Rajni Gupta',
-      type: 'Casual',
-      from: '10 Nov 2026',
-      to: '10 Nov 2026',
-      status: 'Approved',
-    ),
-  ];
-  final Map<String, Map<int, String>> _classAttendance = {};
-  final Map<String, Map<int, int>> _teacherMarks = {};
+  // Student state
+  StudentProfile? _student;
+  List<SiblingSummary> _children = [];
+  int _pendingHomeworkCount = 0;
+  List<NoticeItem> _studentNotices = [];
+  List<PeriodSlot> _studentTimetable = [];
+  List<Map<String, String>> _attendanceRecords = [];
+  List<FeeInvoice> _fees = [];
+  bool _onlinePaymentsEnabled = false;
+  String? _razorpayKeyId;
+  List<HomeworkItem> _homework = [];
+  List<ExamResult> _results = [];
+  List<DiaryNote> _diary = [];
+  List<LeaveRequest> _leaves = [];
+  List<LibraryIssue> _library = [];
+  List<SchoolEvent> _events = [];
+  List<HelpDeskTicket> _tickets = [];
 
-  ErpStore() {
-    _seedPreviousAttendance();
-  }
+  // Teacher state
+  List<TeacherAllocation> _allocations = [];
+  List<ClassSectionSummary> _classTeacherClasses = [];
+  final Map<String, List<ClassStudent>> _studentsByClass = {};
+  final Map<String, List<AttendanceDayHistory>> _attHistoryByClass = {};
+  List<HomeworkItem> _teacherHomework = [];
+  List<DiaryNote> _teacherDiary = [];
+  List<PeriodSlot> _teacherTimetable = [];
+  List<LeaveRequest> _myLeaves = [];
+  List<LeaveRequest> _studentLeaves = [];
+  List<NoticeItem> _teacherNotices = [];
 
-  static String formatDateIso(DateTime d) {
-    final y = d.year.toString().padLeft(4, '0');
-    final m = d.month.toString().padLeft(2, '0');
-    final day = d.day.toString().padLeft(2, '0');
-    return '$y-$m-$day';
-  }
-
-  static String formatDateLabel(String iso) {
-    final dt = DateTime.tryParse(iso);
-    if (dt == null) return iso;
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
-  }
-
-  static String get todayIso => formatDateIso(DateTime.now());
-
-  void _seedPreviousAttendance() {
-    final now = DateTime.now();
-    final recentSchoolDays = <String>[];
-    var offset = 1;
-    while (recentSchoolDays.length < 4 && offset < 12) {
-      final candidate = now.subtract(Duration(days: offset));
-      if (candidate.weekday != DateTime.sunday) {
-        recentSchoolDays.add(formatDateIso(candidate));
-      }
-      offset++;
-    }
-    final allClasses = seedClassRoster.map((s) => s.cls).toSet();
-    for (final cls in allClasses) {
-      final roster = seedClassRoster.where((s) => s.cls == cls).toList();
-      for (var dIdx = 0; dIdx < recentSchoolDays.length; dIdx++) {
-        final dateIso = recentSchoolDays[dIdx];
-        final marks = <int, String>{};
-        for (var i = 0; i < roster.length; i++) {
-          final isAbsent = (roster[i].id + dIdx) % 7 == 0;
-          marks[roster[i].id] = isAbsent ? 'Absent' : 'Present';
-        }
-        _classAttendance['$cls|$dateIso'] = marks;
-      }
-    }
+  ErpStore({ErpApiClient? apiClient, bool persistSession = true})
+      : api = apiClient ?? ErpApiClient(),
+        _storage = persistSession ? const FlutterSecureStorage() : null {
+    api.onUnauthorized = () {
+      _clearSession();
+    };
+    api.onPasswordChangeRequired = () {
+      _mustChangePassword = true;
+      notifyListeners();
+    };
   }
 
   ThemeMode get themeMode => _themeMode;
   bool get isDark => _themeMode == ThemeMode.dark;
-  String get schoolCode => _schoolCode;
-  String get activeSchoolName => _activeSchoolName;
-  String get apiBaseUrl => _api.baseUrl;
-  String? get authToken => _api.authToken;
-  Student? get currentStudent => _currentStudent;
-  TeacherUser? get currentTeacher => _currentTeacher;
-  bool get isAuthenticated => _currentStudent != null;
-  bool get isTeacherAuthenticated => _currentTeacher != null;
+  bool get isRestoring => _restoring;
+  bool get mustChangePassword => _mustChangePassword;
+  String? get error => _error;
+  String get userName => _userName;
+  String get schoolName => _schoolName;
 
-  void setApiBaseUrl(String url) {
-    final trimmed = url.trim();
-    if (trimmed.isNotEmpty) {
-      _api.baseUrl = trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
-      notifyListeners();
+  bool get isAuthenticated => api.authToken != null && _role == 'STUDENT_PARENT';
+  bool get isTeacherAuthenticated => api.authToken != null && _role == 'TEACHER';
+
+  StudentProfile? get currentStudent => _student;
+  List<SiblingSummary> get children => _children;
+  int get pendingHomeworkCount => _pendingHomeworkCount;
+  List<NoticeItem> get visibleNotices => _studentNotices;
+  List<PeriodSlot> get studentTimetable => _studentTimetable;
+  List<Map<String, String>> get attendanceRecords => _attendanceRecords;
+  List<FeeInvoice> get fees => _fees;
+  bool get onlinePaymentsEnabled => _onlinePaymentsEnabled;
+  String? get razorpayKeyId => _razorpayKeyId;
+  List<HomeworkItem> get homework => _homework;
+  List<ExamResult> get results => _results;
+  List<DiaryNote> get diary => _diary;
+  List<LeaveRequest> get leaves => _leaves;
+  List<LibraryIssue> get library => _library;
+  List<SchoolEvent> get events => _events;
+  List<HelpDeskTicket> get tickets => _tickets;
+
+  List<TeacherAllocation> get allocations => _allocations;
+  List<ClassSectionSummary> get classTeacherClasses => _classTeacherClasses;
+  List<ClassSectionSummary> get allTeacherClasses {
+    final map = <String, ClassSectionSummary>{};
+    for (final c in _classTeacherClasses) {
+      map[c.id] = c;
     }
+    for (final a in _allocations) {
+      map.putIfAbsent(
+        a.classId,
+        () => ClassSectionSummary(id: a.classId, name: a.className, studentCount: a.studentCount),
+      );
+    }
+    return map.values.toList();
+  }
+
+  List<ClassStudent> rosterForClass(String classId) => _studentsByClass[classId] ?? const [];
+  List<AttendanceDayHistory> historyForClass(String classId) => _attHistoryByClass[classId] ?? const [];
+  List<HomeworkItem> get teacherHomework => _teacherHomework;
+  List<DiaryNote> get teacherDiary => _teacherDiary;
+  List<PeriodSlot> get teacherTimetable => _teacherTimetable;
+  List<LeaveRequest> get myLeaves => _myLeaves;
+  List<LeaveRequest> get studentLeaves => _studentLeaves;
+  List<NoticeItem> get teacherNotices => _teacherNotices;
+
+  static String get todayIso {
+    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    return ist.toIso8601String().substring(0, 10);
   }
 
   void toggleTheme() {
@@ -120,405 +125,393 @@ class ErpStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Requests a Redis-backed SMS OTP from the backend API (graceful offline demo fallback).
-  Future<({String? error, String? demoOtp})> sendOtpRemote(String schoolCodeInput, String phone) async {
-    final cleanPhone = phone.trim();
-    final cleanCode = schoolCodeInput.trim().isEmpty ? 'SVM-01' : schoolCodeInput.trim().toUpperCase();
-    if (cleanPhone.length < 5) {
-      return (error: 'Please enter a valid mobile number', demoOtp: null);
-    }
-    _schoolCode = cleanCode;
+  Future<void> _writeSecure(String key, String? val) async {
+    final s = _storage;
+    if (s == null) return;
     try {
-      final res = await _api.sendStudentOtp(schoolCode: cleanCode, phone: cleanPhone);
-      return (error: null, demoOtp: res['demoOtp'] as String?);
-    } on ApiException catch (e) {
-      return (error: e.message, demoOtp: null);
+      if (val == null) {
+        await s.delete(key: key);
+      } else {
+        await s.write(key: key, value: val);
+      }
+    } on MissingPluginException {
+      // Widget test environment without platform secure storage channel
     } catch (_) {
-      return (error: null, demoOtp: '1234');
+      // Ignore storage failures safely
     }
   }
 
-  /// Authenticates a Parent/Student against live `/public/auth/login/student` with offline fallback.
-  Future<String?> signInRemote(String schoolCodeInput, String phone, String otp) async {
-    final cleanCode = schoolCodeInput.trim().isEmpty ? 'SVM-01' : schoolCodeInput.trim().toUpperCase();
-    final cleanPhone = phone.trim();
-    final cleanOtp = otp.trim();
-    if (cleanPhone.length < 5) return 'Please enter a valid mobile number';
-
-    _schoolCode = cleanCode;
+  Future<String?> _readSecure(String key) async {
+    final s = _storage;
+    if (s == null) return null;
     try {
-      final res = await _api.loginStudent(schoolCode: cleanCode, phone: cleanPhone, otp: cleanOtp);
-      _api.authToken = res['token'] as String?;
-      final schoolMap = res['school'] as Map<String, dynamic>?;
-      if (schoolMap?['name'] is String) _activeSchoolName = schoolMap!['name'] as String;
-      final stuMap = res['student'] as Map<String, dynamic>?;
-      final matched = seedStudents.firstWhere(
-        (s) => s.admNo == stuMap?['admNo'] || s.phone == cleanPhone,
-        orElse: () => seedStudents.first,
-      );
-      _currentTeacher = null;
-      _currentStudent = matched;
-      notifyListeners();
+      return await s.read(key: key);
+    } on MissingPluginException {
       return null;
-    } on ApiException catch (e) {
-      return e.message;
     } catch (_) {
-      return signIn(cleanPhone, cleanOtp);
-    }
-  }
-
-  /// Authenticates a Teacher against live `/public/auth/login/teacher` with offline fallback.
-  Future<String?> signInTeacherRemote(String schoolCodeInput, String username, String password) async {
-    final cleanCode = schoolCodeInput.trim().isEmpty ? 'SVM-01' : schoolCodeInput.trim().toUpperCase();
-    _schoolCode = cleanCode;
-    try {
-      final res = await _api.loginTeacher(schoolCode: cleanCode, username: username.trim(), password: password);
-      _api.authToken = res['token'] as String?;
-      final schoolMap = res['school'] as Map<String, dynamic>?;
-      if (schoolMap?['name'] is String) _activeSchoolName = schoolMap!['name'] as String;
-      final idx = seedTeachers.indexWhere(
-        (t) => t.username.toLowerCase() == username.trim().toLowerCase(),
-      );
-      _currentStudent = null;
-      _currentTeacher = idx >= 0 ? seedTeachers[idx] : seedTeachers.first;
-      notifyListeners();
       return null;
-    } on ApiException catch (e) {
-      return e.message;
-    } catch (_) {
-      return signInTeacher(username, password);
     }
   }
 
-  /// Queries backend `/public/auth/config` to inspect Google OAuth availability.
+  Future<void> restoreSession() async {
+    _restoring = true;
+    notifyListeners();
+    try {
+      final token = await _readSecure(_tokenKey);
+      if (token == null || token.isEmpty) {
+        _restoring = false;
+        notifyListeners();
+        return;
+      }
+      api.authToken = token;
+      final me = await api.getMe();
+      final user = me['user'] as Map<String, dynamic>?;
+      if (user == null) {
+        await _clearSession();
+        return;
+      }
+      _role = user['role']?.toString();
+      _userName = user['name']?.toString() ?? '';
+      _schoolName = (user['school'] is Map ? user['school']['name'] : await _readSecure(_schoolKey))?.toString() ?? '';
+      _mustChangePassword = user['mustChangePassword'] == true;
+      if (!_mustChangePassword) {
+        if (_role == 'STUDENT_PARENT') await loadStudentDashboard();
+        if (_role == 'TEACHER') await loadTeacherWorkspace();
+      }
+    } catch (_) {
+      await _clearSession();
+    } finally {
+      _restoring = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyAuthPayload(Map<String, dynamic> res) async {
+    final token = res['token']?.toString();
+    final user = res['user'] as Map<String, dynamic>?;
+    final school = res['school'] as Map<String, dynamic>?;
+    if (token == null || user == null) throw const ApiException(500, 'Malformed session response');
+
+    api.authToken = token;
+    _role = user['role']?.toString();
+    _userName = user['name']?.toString() ?? '';
+    _schoolName = school?['name']?.toString() ?? '';
+    _mustChangePassword = user['mustChangePassword'] == true;
+    _error = null;
+
+    await _writeSecure(_tokenKey, token);
+    await _writeSecure(_roleKey, _role);
+    await _writeSecure(_schoolKey, _schoolName);
+
+    if (!_mustChangePassword) {
+      if (_role == 'STUDENT_PARENT') await loadStudentDashboard();
+      if (_role == 'TEACHER') await loadTeacherWorkspace();
+    }
+    notifyListeners();
+  }
+
   Future<Map<String, dynamic>?> fetchAuthConfig() async {
     try {
-      return await _api.fetchAuthConfig();
+      return await api.fetchAuthConfig();
     } catch (_) {
       return null;
     }
   }
 
-  /// Verifies a Google ID token against `/public/auth/google`.
-  Future<String?> signInWithGoogleTokenRemote(String idToken, {String? schoolCodeInput}) async {
+  Future<({String? demoOtp, String? error})> sendOtpRemote(String schoolCode, String phone) async {
     try {
-      final res = await _api.loginWithGoogleIdToken(idToken: idToken, schoolCode: schoolCodeInput);
-      _api.authToken = res['token'] as String?;
-      final userMap = res['user'] as Map<String, dynamic>?;
-      final role = (userMap?['role'] as String?) ?? '';
-      if (role == 'TEACHER') {
-        _currentStudent = null;
-        _currentTeacher = seedTeachers.first;
-      } else {
-        _currentTeacher = null;
-        _currentStudent = seedStudents.first;
+      final res = await api.sendStudentOtp(schoolCode: schoolCode.trim().toUpperCase(), phone: phone.trim());
+      return (demoOtp: res['demoOtp']?.toString(), error: null);
+    } on ApiException catch (e) {
+      return (demoOtp: null, error: e.message);
+    } catch (_) {
+      return (demoOtp: null, error: 'Could not send OTP.');
+    }
+  }
+
+  Future<String?> signInRemote(String schoolCode, String phone, String otp) async {
+    try {
+      final res = await api.loginStudent(schoolCode: schoolCode.trim().toUpperCase(), phone: phone.trim(), otp: otp.trim());
+      await _applyAuthPayload(res);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Sign-in failed.';
+    }
+  }
+
+  Future<String?> signInTeacherRemote(String schoolCode, String username, String password) async {
+    try {
+      final res = await api.loginTeacher(schoolCode: schoolCode.trim().toUpperCase(), username: username.trim(), password: password);
+      await _applyAuthPayload(res);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Sign-in failed.';
+    }
+  }
+
+  Future<String?> completeForcedPasswordChange(String currentPassword, String newPassword) async {
+    try {
+      final res = await api.changePassword(currentPassword: currentPassword, newPassword: newPassword);
+      final newToken = res['token']?.toString();
+      if (newToken != null && newToken.isNotEmpty) {
+        api.authToken = newToken;
+        await _writeSecure(_tokenKey, newToken);
       }
+      _mustChangePassword = false;
+      if (_role == 'TEACHER') await loadTeacherWorkspace();
       notifyListeners();
       return null;
     } on ApiException catch (e) {
       return e.message;
     } catch (_) {
-      return 'Unable to reach backend API at ${_api.baseUrl}';
+      return 'Could not change password.';
     }
   }
 
-  /// Authenticate a parent/student using registered phone number and demo OTP `1234`.
-  String? signIn(String phone, String otp) {
-    if (phone.trim().length < 5) {
-      return 'Please enter a valid mobile number';
+  Future<void> signOut() async {
+    try {
+      if (api.authToken != null) await api.logoutAll();
+    } catch (_) {}
+    await _clearSession();
+  }
+
+  Future<void> _clearSession() async {
+    api.authToken = null;
+    _role = null;
+    _userName = '';
+    _schoolName = '';
+    _mustChangePassword = false;
+    _student = null;
+    _children = [];
+    _fees = [];
+    _homework = [];
+    _allocations = [];
+    _classTeacherClasses = [];
+    await _writeSecure(_tokenKey, null);
+    await _writeSecure(_roleKey, null);
+    await _writeSecure(_schoolKey, null);
+    notifyListeners();
+  }
+
+  // ---- Student Loads & Mutations ----
+  Future<void> loadStudentDashboard() async {
+    final results = await Future.wait([api.getStudentOverview(), api.getChildren()]);
+    final ov = results[0];
+    final ch = results[1];
+    if (ov['student'] is Map<String, dynamic>) {
+      _student = StudentProfile.fromJson(ov['student'] as Map<String, dynamic>);
     }
-    if (otp.trim() != '1234') {
-      return 'Invalid OTP. Use demo OTP: 1234';
+    _pendingHomeworkCount = (ov['pendingHomeworkCount'] as num?)?.toInt() ?? 0;
+    _studentNotices = ((ov['notices'] as List?) ?? []).map((e) => NoticeItem.fromJson(e as Map<String, dynamic>)).toList();
+    _studentTimetable = ((ov['timetable'] as List?) ?? []).map((e) => PeriodSlot.fromJson(e as Map<String, dynamic>)).toList();
+    _children = ((ch['children'] as List?) ?? []).map((e) => SiblingSummary.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> switchChild(String studentId) async {
+    final res = await api.switchChild(studentId);
+    final newTok = res['token']?.toString();
+    if (newTok != null && newTok.isNotEmpty) {
+      api.authToken = newTok;
+      await _writeSecure(_tokenKey, newTok);
     }
-    final matched = seedStudents.firstWhere(
-      (s) => s.phone == phone.trim(),
-      orElse: () => seedStudents.first,
-    );
-    _currentTeacher = null;
-    _currentStudent = matched;
-    notifyListeners();
-    return null;
+    _fees = [];
+    _attendanceRecords = [];
+    _homework = [];
+    _results = [];
+    _diary = [];
+    _leaves = [];
+    _library = [];
+    _tickets = [];
+    await loadStudentDashboard();
   }
 
-  /// Authenticate a teacher using login ID and password.
-  String? signInTeacher(String username, String password) {
-    final idx = seedTeachers.indexWhere(
-      (t) => t.username.toLowerCase() == username.trim().toLowerCase() && t.password == password,
-    );
-    if (idx == -1) {
-      return 'Invalid Teacher Login ID or Password';
-    }
-    _currentStudent = null;
-    _currentTeacher = seedTeachers[idx];
-    notifyListeners();
-    return null;
-  }
-
-  void signOut() {
-    _api.authToken = null;
-    _currentStudent = null;
-    _currentTeacher = null;
-    notifyListeners();
-  }
-
-  // ---------- Student / Parent Getters & Actions ----------
-  FeeRecord get myFee {
-    final s = _currentStudent!;
-    return _fees.firstWhere(
-      (f) => f.studentId == s.id,
-      orElse: () => FeeRecord(
-        id: s.id,
-        studentId: s.id,
-        month: 'November 2026',
-        total: 4500,
-        paid: 0,
-        status: 'Due',
-        due: '10 Nov 2026',
-        mode: '-',
-        receiptNo: '',
-      ),
-    );
-  }
-
-  List<HomeworkItem> get myHomework {
-    final cls = _currentStudent!.cls;
-    return _homework.where((h) => h.cls == cls).toList();
-  }
-
-  int get pendingHomeworkCount => myHomework.where((h) => h.status != 'Submitted').length;
-
-  List<DiaryNote> get myDiary {
-    final cls = _currentStudent!.cls;
-    return _diary.where((d) => d.cls == cls).toList();
-  }
-
-  List<LeaveRequest> get myLeaves {
-    final id = _currentStudent!.id;
-    return _leaves.where((l) => l.studentId == id).toList();
-  }
-
-  TransportRoute get myRoute {
-    final rid = _currentStudent!.routeId;
-    return seedRoutes.firstWhere((r) => r.id == rid, orElse: () => seedRoutes.first);
-  }
-
-  List<LibraryBook> get myLibraryBooks {
-    final id = _currentStudent!.id;
-    return seedLibrary.where((b) => b.studentId == id).toList();
-  }
-
-  List<HelpDeskTicket> get myTickets {
-    final id = _currentStudent!.id;
-    return _tickets.where((t) => t.studentId == id).toList();
-  }
-
-  List<NoticeItem> get visibleNotices =>
-      seedNotices.where((n) => n.audience != 'Staff').toList();
-
-  ExamResult resultFor(String exam) {
-    final marks = seedExamMarks[exam] ?? seedExamMarks['Half Yearly']!;
-    final total = marks.reduce((a, b) => a + b);
-    final pct = ((total / (subjects.length * 100)) * 100).round();
-    final grade = pct >= 90
-        ? 'A+'
-        : pct >= 80
-            ? 'A'
-            : pct >= 70
-                ? 'B+'
-                : pct >= 60
-                    ? 'B'
-                    : 'C';
-    return ExamResult(exam: exam, marks: marks, total: total, pct: pct, grade: grade);
-  }
-
-  FeeRecord payCurrentFee(String mode) {
-    final fee = myFee;
-    final updated = fee.copyWith(
-      paid: fee.total,
-      status: 'Paid',
-      mode: mode,
-      receiptNo: fee.receiptNo.isEmpty ? 'RCP-${2700 + fee.studentId}' : fee.receiptNo,
-    );
-    _fees = _fees.map((f) => f.studentId == fee.studentId ? updated : f).toList();
-    notifyListeners();
-    return updated;
-  }
-
-  void submitHomework(int assignmentId) {
-    _homework = _homework
-        .map((h) => h.id == assignmentId ? h.copyWith(status: 'Submitted') : h)
+  Future<void> loadStudentAttendance() async {
+    final res = await api.getStudentAttendance();
+    _attendanceRecords = ((res['records'] as List?) ?? [])
+        .map((e) => {'date': (e['date'] ?? '').toString(), 'status': (e['status'] ?? '').toString()})
         .toList();
     notifyListeners();
   }
 
-  void applyLeave({required String from, required String to, required String reason}) {
-    _leaves = [
-      LeaveRequest(
-        id: DateTime.now().millisecondsSinceEpoch,
-        studentId: _currentStudent!.id,
-        from: from,
-        to: to.isEmpty ? from : to,
-        reason: reason.trim(),
-        status: 'Pending',
-      ),
-      ..._leaves,
-    ];
+  Future<void> loadStudentFees() async {
+    final res = await api.getStudentFees();
+    _fees = ((res['fees'] as List?) ?? []).map((e) => FeeInvoice.fromJson(e as Map<String, dynamic>)).toList();
+    _onlinePaymentsEnabled = res['onlinePaymentsEnabled'] == true;
+    _razorpayKeyId = res['razorpayKeyId']?.toString();
     notifyListeners();
   }
 
-  void submitTicket(String subject) {
-    _tickets = [
-      HelpDeskTicket(
-        id: DateTime.now().millisecondsSinceEpoch,
-        studentId: _currentStudent!.id,
-        subject: subject.trim(),
-        status: 'Open',
-        reply: '',
-      ),
-      ..._tickets,
-    ];
+  Future<Map<String, dynamic>> createFeeOrder(String feeId) => api.createFeeOrder(feeId);
+
+  Future<String> verifyFeePayment({required String orderId, required String paymentId, required String signature}) async {
+    final res = await api.verifyFeePayment(orderId: orderId, paymentId: paymentId, signature: signature);
+    await loadStudentFees();
+    return res['receiptNo']?.toString() ?? '';
+  }
+
+  Future<void> loadStudentHomework() async {
+    final res = await api.getStudentHomework();
+    _homework = ((res['homework'] as List?) ?? []).map((e) => HomeworkItem.fromJson(e as Map<String, dynamic>)).toList();
     notifyListeners();
   }
 
-  // ---------- Teacher Getters & Actions ----------
-  List<ClassStudent> rosterFor(String cls) =>
-      seedClassRoster.where((s) => s.cls == cls).toList();
-
-  Map<int, String> attendanceFor(String cls, [String? dateIso]) {
-    final key = '$cls|${dateIso ?? todayIso}';
-    return _classAttendance[key] ?? const {};
+  Future<void> submitHomework(String id) async {
+    await api.submitHomework(id);
+    await Future.wait([loadStudentHomework(), loadStudentDashboard()]);
   }
 
-  bool hasSavedAttendance(String cls, [String? dateIso]) {
-    final key = '$cls|${dateIso ?? todayIso}';
-    return _classAttendance.containsKey(key);
-  }
-
-  void saveClassAttendance(String cls, Map<int, String> marks, {String? dateIso}) {
-    final targetDate = dateIso ?? todayIso;
-    _classAttendance['$cls|$targetDate'] = Map.of(marks);
+  Future<void> loadStudentResults() async {
+    final res = await api.getStudentResults();
+    _results = ((res['results'] as List?) ?? []).map((e) => ExamResult.fromJson(e as Map<String, dynamic>)).toList();
     notifyListeners();
   }
 
-  List<AttendanceDaySummary> attendanceHistoryFor(String cls) {
-    final prefix = '$cls|';
-    final items = <AttendanceDaySummary>[];
-    for (final entry in _classAttendance.entries) {
-      if (!entry.key.startsWith(prefix)) continue;
-      final dateIso = entry.key.substring(prefix.length);
-      final marks = entry.value;
-      final present = marks.values.where((v) => v == 'Present').length;
-      final absent = marks.values.where((v) => v == 'Absent').length;
-      items.add(
-        AttendanceDaySummary(
-          dateIso: dateIso,
-          dateLabel: formatDateLabel(dateIso),
-          presentCount: present,
-          absentCount: absent,
-          totalCount: marks.length,
-          marks: Map.unmodifiable(marks),
-        ),
+  Future<void> loadStudentDiary() async {
+    final res = await api.getStudentDiary();
+    _diary = ((res['diary'] as List?) ?? []).map((e) => DiaryNote.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadStudentLeaves() async {
+    final res = await api.getStudentLeaves();
+    _leaves = ((res['leaves'] as List?) ?? []).map((e) => LeaveRequest.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> applyStudentLeave({required String fromDate, required String toDate, required String reason}) async {
+    await api.applyStudentLeave(fromDate: fromDate, toDate: toDate, reason: reason);
+    await loadStudentLeaves();
+  }
+
+  Future<void> loadStudentLibrary() async {
+    final res = await api.getStudentLibrary();
+    _library = ((res['issues'] as List?) ?? []).map((e) => LibraryIssue.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadStudentEvents() async {
+    final res = await api.getStudentEvents();
+    _events = ((res['events'] as List?) ?? []).map((e) => SchoolEvent.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadStudentHelpdesk() async {
+    final res = await api.getStudentHelpdesk();
+    _tickets = ((res['tickets'] as List?) ?? []).map((e) => HelpDeskTicket.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> createHelpdeskTicket(String message) async {
+    await api.createHelpdeskTicket(message);
+    await loadStudentHelpdesk();
+  }
+
+  // ---- Teacher Loads & Mutations ----
+  Future<void> loadTeacherWorkspace() async {
+    final responses = await Future.wait([
+      api.getTeacherClasses(),
+      api.getTeacherTimetable(),
+      api.getTeacherNotices(),
+    ]);
+    final clsRes = responses[0];
+    final ttRes = responses[1];
+    final nRes = responses[2];
+
+    _allocations = ((clsRes['allocations'] as List?) ?? []).map((e) => TeacherAllocation.fromJson(e as Map<String, dynamic>)).toList();
+    _classTeacherClasses = ((clsRes['classTeacherClasses'] as List?) ?? []).map((e) {
+      final m = e as Map<String, dynamic>;
+      final countMap = m['_count'] is Map ? m['_count'] as Map<String, dynamic> : null;
+      return ClassSectionSummary(
+        id: m['id']?.toString() ?? '',
+        name: m['name']?.toString() ?? '',
+        studentCount: (countMap?['students'] as num?)?.toInt() ?? 0,
+        isClassTeacher: true,
       );
+    }).toList();
+    _teacherTimetable = ((ttRes['slots'] as List?) ?? []).map((e) => PeriodSlot.fromJson(e as Map<String, dynamic>)).toList();
+    _teacherNotices = ((nRes['notices'] as List?) ?? []).map((e) => NoticeItem.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadClassRosterAndHistory(String classId) async {
+    final res = await Future.wait([
+      api.getClassStudents(classId),
+      api.getClassAttendanceHistory(classId),
+    ]);
+    _studentsByClass[classId] = ((res[0]['students'] as List?) ?? []).map((e) => ClassStudent.fromJson(e as Map<String, dynamic>)).toList();
+    _attHistoryByClass[classId] = ((res[1]['history'] as List?) ?? []).map((e) => AttendanceDayHistory.fromJson(e as Map<String, dynamic>)).toList();
+    notifyListeners();
+  }
+
+  Future<void> saveClassAttendance(String classId, String date, Map<String, String> marks) async {
+    await api.saveClassAttendance(classId, date: date, marks: marks);
+    await loadClassRosterAndHistory(classId);
+  }
+
+  Future<Map<String, int>> loadClassMarks(String classId, {required String exam, required String subject}) async {
+    final res = await api.getClassMarks(classId, exam: exam, subject: subject);
+    final out = <String, int>{};
+    for (final m in ((res['marks'] as List?) ?? [])) {
+      final map = m as Map<String, dynamic>;
+      out[map['studentId'].toString()] = (map['score'] as num?)?.toInt() ?? 0;
     }
-    items.sort((a, b) => b.dateIso.compareTo(a.dateIso));
-    return items;
+    return out;
   }
 
-  List<HomeworkItem> get teacherHomework {
-    final classes = _currentTeacher!.assignedClasses;
-    return _homework.where((h) => classes.contains(h.cls)).toList();
-  }
+  Future<void> saveClassMarks(String classId, {required String examName, required String subject, required int maxScore, required Map<String, int> scores}) =>
+      api.saveClassMarks(classId, examName: examName, subject: subject, maxScore: maxScore, scores: scores);
 
-  void publishHomework({required String cls, required String title, required String due}) {
-    final t = _currentTeacher!;
-    _homework = [
-      HomeworkItem(
-        id: DateTime.now().millisecondsSinceEpoch,
-        title: title.trim(),
-        subject: t.subject,
-        cls: cls,
-        teacher: t.name,
-        due: due.isEmpty ? '30 Nov 2026' : due,
-        status: 'Pending',
-      ),
-      ..._homework,
-    ];
+  Future<void> loadTeacherHomework() async {
+    final res = await api.getTeacherHomework();
+    _teacherHomework = ((res['assignments'] as List?) ?? []).map((e) => HomeworkItem.fromJson(e as Map<String, dynamic>)).toList();
     notifyListeners();
   }
 
-  int markFor(String exam, String cls, int studentId) {
-    final key = '$exam|$cls';
-    return _teacherMarks[key]?[studentId] ?? (72 + (studentId % 23));
+  Future<void> createTeacherHomework({required String classId, required String subject, required String title, required String dueDate}) async {
+    await api.createTeacherHomework(classId: classId, subject: subject, title: title, dueDate: dueDate);
+    await loadTeacherHomework();
   }
 
-  void saveClassMarks(String exam, String cls, Map<int, int> scores) {
-    _teacherMarks['$exam|$cls'] = Map.of(scores);
+  Future<void> loadTeacherDiary() async {
+    final res = await api.getTeacherDiary();
+    _teacherDiary = ((res['diary'] as List?) ?? []).map((e) => DiaryNote.fromJson(e as Map<String, dynamic>)).toList();
     notifyListeners();
   }
 
-  List<DiaryNote> get teacherDiary {
-    final classes = _currentTeacher!.assignedClasses;
-    return _diary.where((d) => classes.contains(d.cls)).toList();
+  Future<void> postTeacherDiary({required String classId, required String subject, required String toLabel, required String text}) async {
+    await api.postTeacherDiary(classId: classId, subject: subject, toLabel: toLabel, text: text);
+    await loadTeacherDiary();
   }
 
-  void sendDiaryNote({required String cls, required String text}) {
-    final t = _currentTeacher!;
-    _diary = [
-      DiaryNote(
-        id: DateTime.now().millisecondsSinceEpoch,
-        cls: cls,
-        teacher: t.name,
-        subject: t.subject,
-        text: text.trim(),
-        date: todayLabel,
-      ),
-      ..._diary,
-    ];
+  Future<void> loadTeacherLeaves() async {
+    final res = await api.getTeacherLeaves();
+    _myLeaves = ((res['myLeaves'] as List?) ?? []).map((e) => LeaveRequest.fromJson(e as Map<String, dynamic>)).toList();
+    _studentLeaves = ((res['studentLeaves'] as List?) ?? []).map((e) => LeaveRequest.fromJson(e as Map<String, dynamic>)).toList();
     notifyListeners();
   }
 
-  List<StaffLeaveItem> get myStaffLeaves =>
-      _staffLeaves.where((l) => l.teacherName == _currentTeacher!.name).toList();
-
-  void applyTeacherLeave({required String type, required String from, required String to}) {
-    _staffLeaves.insert(
-      0,
-      StaffLeaveItem(
-        id: DateTime.now().millisecondsSinceEpoch,
-        teacherName: _currentTeacher!.name,
-        type: type,
-        from: from,
-        to: to.isEmpty ? from : to,
-        status: 'Pending',
-      ),
-    );
-    notifyListeners();
+  Future<void> applyStaffLeave({required String leaveType, required String fromDate, required String toDate, String? reason}) async {
+    await api.applyStaffLeave(leaveType: leaveType, fromDate: fromDate, toDate: toDate, reason: reason);
+    await loadTeacherLeaves();
   }
 
-  List<LeaveRequest> get classTeacherStudentLeaves {
-    final ct = _currentTeacher!.classTeacherOf;
-    if (ct.isEmpty) return [];
-    final allowedIds = seedStudents.where((s) => ct.contains(s.cls)).map((s) => s.id).toSet();
-    return _leaves.where((l) => allowedIds.contains(l.studentId)).toList();
-  }
-
-  void updateStudentLeaveStatus(int leaveId, String status) {
-    _leaves = _leaves
-        .map((l) => l.id == leaveId
-            ? LeaveRequest(id: l.id, studentId: l.studentId, from: l.from, to: l.to, reason: l.reason, status: status)
-            : l)
-        .toList();
-    notifyListeners();
+  Future<void> decideStudentLeave(String id, String status) async {
+    await api.decideStudentLeave(id, status);
+    await loadTeacherLeaves();
   }
 }
 
 class ErpScope extends InheritedNotifier<ErpStore> {
-  const ErpScope({super.key, required ErpStore store, required super.child})
-      : super(notifier: store);
+  const ErpScope({super.key, required ErpStore store, required super.child}) : super(notifier: store);
 
   static ErpStore of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<ErpScope>();
-    assert(scope != null, 'ErpScope not found in widget tree');
+    assert(scope != null, 'ErpScope not found');
     return scope!.notifier!;
   }
 }

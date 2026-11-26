@@ -17,8 +17,12 @@ class _AppShellScreenState extends State<AppShellScreen> {
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final student = store.currentStudent!;
+    final student = store.currentStudent;
     final c = ErpColors.of(context);
+
+    if (student == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
 
     final pages = [
       HomeTab(onSwitchTab: (i) => setState(() => _tab = i)),
@@ -37,7 +41,7 @@ class _AppShellScreenState extends State<AppShellScreen> {
               radius: 17,
               backgroundColor: c.red,
               child: Text(
-                student.name[0],
+                student.name.isNotEmpty ? student.name[0] : 'S',
                 style: TextStyle(color: c.onRed, fontWeight: FontWeight.w700, fontSize: 13),
               ),
             ),
@@ -48,7 +52,7 @@ class _AppShellScreenState extends State<AppShellScreen> {
                 children: [
                   Text(student.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                   Text(
-                    '${student.cls} · Roll ${student.roll}',
+                    'Class ${student.className} · Roll ${student.roll}',
                     style: TextStyle(fontSize: 11, color: c.muted, fontWeight: FontWeight.w400),
                   ),
                 ],
@@ -56,7 +60,23 @@ class _AppShellScreenState extends State<AppShellScreen> {
             ),
           ],
         ),
-        actions: const [ThemeToggleIcon()],
+        actions: [
+          if (store.children.length > 1)
+            PopupMenuButton<String>(
+              tooltip: 'Switch Child',
+              icon: const Icon(Icons.switch_account_outlined),
+              onSelected: (sid) => store.switchChild(sid),
+              itemBuilder: (_) => store.children
+                  .map((ch) => PopupMenuItem(value: ch.id, child: Text('${ch.name} (${ch.className})')))
+                  .toList(),
+            ),
+          const ThemeToggleIcon(),
+          IconButton(
+            tooltip: 'Sign Out',
+            icon: const Icon(Icons.logout),
+            onPressed: store.signOut,
+          ),
+        ],
       ),
       body: pages[_tab],
       bottomNavigationBar: NavigationBar(

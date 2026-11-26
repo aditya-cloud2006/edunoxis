@@ -120,29 +120,29 @@ class StatusBadge extends StatelessWidget {
     Color fg = c.muted;
     Color border = c.border;
 
-    switch (label) {
-      case 'Paid':
-      case 'Present':
-      case 'Submitted':
-      case 'Approved':
-      case 'Returned':
-      case 'Resolved':
+    switch (label.toUpperCase()) {
+      case 'PAID':
+      case 'PRESENT':
+      case 'SUBMITTED':
+      case 'APPROVED':
+      case 'RETURNED':
+      case 'RESOLVED':
         bg = c.okBg;
         fg = c.okText;
         border = c.okBorder;
         break;
-      case 'Partial':
-      case 'Due':
-      case 'Pending':
-      case 'Issued':
-      case 'Open':
+      case 'PARTIAL':
+      case 'DUE':
+      case 'PENDING':
+      case 'ISSUED':
+      case 'OPEN':
         bg = c.warnBg;
         fg = c.warnText;
         border = c.warnBorder;
         break;
-      case 'Overdue':
-      case 'Absent':
-      case 'Rejected':
+      case 'OVERDUE':
+      case 'ABSENT':
+      case 'REJECTED':
         bg = c.red;
         fg = c.onRed;
         border = c.red;

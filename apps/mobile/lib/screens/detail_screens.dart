@@ -1,628 +1,412 @@
 import 'package:flutter/material.dart';
-import '../data/seed_data.dart';
 import '../state/erp_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
 class ResultsScreen extends StatefulWidget {
   const ResultsScreen({super.key});
-
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
 }
 
 class _ResultsScreenState extends State<ResultsScreen> {
-  String _exam = examList[1];
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentResults().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final student = store.currentStudent!;
-    final result = store.resultFor(_exam);
-    final c = ErpColors.of(context);
-
     return Scaffold(
       appBar: AppBar(title: const Text('Exam Results')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: examList.map((e) {
-              final selected = _exam == e;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(e),
-                  selected: selected,
-                  selectedColor: c.red,
-                  labelStyle: TextStyle(color: selected ? c.onRed : c.text, fontWeight: FontWeight.w600),
-                  backgroundColor: c.panel2,
-                  side: BorderSide(color: selected ? c.red : c.border),
-                  onSelected: (_) => setState(() => _exam = e),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
-          HeroBanner(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_exam, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                const SizedBox(height: 4),
-                Text('${result.pct}% · Grade ${result.grade}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 2),
-                Text('Total ${result.total} / ${subjects.length * 100}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              children: List.generate(subjects.length, (i) {
-                final score = result.marks[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text(subjects[i])),
-                          Text('$score/100', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: LinearProgressIndicator(
-                          value: score / 100,
-                          minHeight: 7,
-                          backgroundColor: c.panel2,
-                          color: c.red,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : store.results.isEmpty
+              ? const Center(child: Text('No results published yet.'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: store.results.map((ex) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: AppCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Expanded(child: Text('${ex.examName} (${ex.academicYear})', style: const TextStyle(fontWeight: FontWeight.w700))),
+                              StatusBadge('${ex.pct}%'),
+                            ]),
+                            const SizedBox(height: 8),
+                            for (final sb in ex.subjects) KeyValueRow(label: sb.subject, value: '${sb.score}/${sb.maxScore}'),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                );
-              }),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text('Report Card · $_exam'),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(schoolName, style: TextStyle(fontWeight: FontWeight.w700)),
-                      Text('${student.name} · ${student.cls} · Roll ${student.roll}', style: TextStyle(color: c.muted, fontSize: 12)),
-                      const SizedBox(height: 10),
-                      for (var i = 0; i < subjects.length; i++)
-                        KeyValueRow(label: subjects[i], value: '${result.marks[i]}/100'),
-                      KeyValueRow(
-                        label: 'Total (${result.pct}%)',
-                        value: 'Grade ${result.grade}',
-                        showDivider: false,
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
-                  ],
+                    );
+                  }).toList(),
                 ),
-              );
-            },
-            child: const Text('View Report Card'),
-          ),
-        ],
-      ),
     );
   }
 }
 
-class TimetableScreen extends StatefulWidget {
+class TimetableScreen extends StatelessWidget {
   const TimetableScreen({super.key});
-
-  @override
-  State<TimetableScreen> createState() => _TimetableScreenState();
-}
-
-class _TimetableScreenState extends State<TimetableScreen> {
-  int _dayIdx = 2;
-
   @override
   Widget build(BuildContext context) {
-    final c = ErpColors.of(context);
-    final periods = timetableForDay(_dayIdx);
-
+    final store = ErpScope.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Timetable')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: List.generate(days.length, (i) {
-                final selected = _dayIdx == i;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(days[i]),
-                    selected: selected,
-                    selectedColor: c.red,
-                    labelStyle: TextStyle(color: selected ? c.onRed : c.text, fontWeight: FontWeight.w600),
-                    backgroundColor: c.panel2,
-                    side: BorderSide(color: selected ? c.red : c.border),
-                    onSelected: (_) => setState(() => _dayIdx = i),
-                  ),
-                );
-              }),
+      body: store.studentTimetable.isEmpty
+          ? const Center(child: Text('No timetable published.'))
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: store.studentTimetable
+                  .map((p) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: AppCard(child: KeyValueRow(label: '${p.day} · ${p.time}', value: '${p.subject} (${p.subtitle})', showDivider: false)),
+                      ))
+                  .toList(),
             ),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              children: [
-                for (var i = 0; i < periods.length; i++) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 56,
-                          child: Text('P${i + 1}\n${periods[i].time}', style: TextStyle(color: c.muted, fontSize: 12)),
-                        ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(periods[i].subject, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              Text(periods[i].teacher, style: TextStyle(color: c.muted, fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (i < periods.length - 1) const Divider(),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
 
-class DiaryScreen extends StatelessWidget {
+class DiaryScreen extends StatefulWidget {
   const DiaryScreen({super.key});
+  @override
+  State<DiaryScreen> createState() => _DiaryScreenState();
+}
+
+class _DiaryScreenState extends State<DiaryScreen> {
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentDiary().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final entries = store.myDiary;
     final c = ErpColors.of(context);
-
     return Scaffold(
-      appBar: AppBar(title: const Text('Teacher Diary')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (entries.isEmpty) AppCard(child: Text('No diary notes yet.', style: TextStyle(color: c.muted))),
-          for (final e in entries) ...[
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(e.teacher, style: const TextStyle(fontWeight: FontWeight.w700))),
-                      StatusBadge(e.subject),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(e.text),
-                  const SizedBox(height: 6),
-                  Text(e.date, style: TextStyle(color: c.muted, fontSize: 12)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-        ],
-      ),
+      appBar: AppBar(title: const Text('Class Diary')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : store.diary.isEmpty
+              ? const Center(child: Text('No diary notes yet.'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: store.diary
+                      .map((d) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: AppCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${d.subject} · ${d.toLabel}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 4),
+                                  Text(d.text, style: TextStyle(color: c.muted)),
+                                ],
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
     );
   }
 }
 
 class LeaveScreen extends StatefulWidget {
   const LeaveScreen({super.key});
-
   @override
   State<LeaveScreen> createState() => _LeaveScreenState();
 }
 
 class _LeaveScreenState extends State<LeaveScreen> {
-  final _fromCtrl = TextEditingController();
-  final _toCtrl = TextEditingController();
   final _reasonCtrl = TextEditingController();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentLeaves().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
 
   @override
   void dispose() {
-    _fromCtrl.dispose();
-    _toCtrl.dispose();
     _reasonCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickDate(TextEditingController ctrl) async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(2026, 11, 26),
-      firstDate: DateTime(2026, 1),
-      lastDate: DateTime(2027, 12),
-    );
-    if (picked != null) {
-      ctrl.text = '${picked.day.toString().padLeft(2, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.year}';
-    }
-  }
-
-  void _submit() {
-    if (_fromCtrl.text.trim().isEmpty || _reasonCtrl.text.trim().isEmpty) {
-      showToast(context, 'Start date and reason are required');
-      return;
-    }
-    ErpScope.of(context).applyLeave(
-      from: _fromCtrl.text.trim(),
-      to: _toCtrl.text.trim(),
-      reason: _reasonCtrl.text,
-    );
-    _fromCtrl.clear();
-    _toCtrl.clear();
-    _reasonCtrl.clear();
-    showToast(context, 'Leave application sent to Class Teacher');
-  }
-
   @override
   Widget build(BuildContext context) {
-    final list = ErpScope.of(context).myLeaves;
-    final c = ErpColors.of(context);
-
+    final store = ErpScope.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Apply for Leave')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(title: const Text('Leave Requests')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                TextField(
-                  controller: _fromCtrl,
-                  readOnly: true,
-                  onTap: () => _pickDate(_fromCtrl),
-                  decoration: const InputDecoration(labelText: 'From Date', suffixIcon: Icon(Icons.calendar_today, size: 18)),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _toCtrl,
-                  readOnly: true,
-                  onTap: () => _pickDate(_toCtrl),
-                  decoration: const InputDecoration(labelText: 'To Date', suffixIcon: Icon(Icons.calendar_today, size: 18)),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _reasonCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'Reason'),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text('Apply Leave for Today', style: TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      TextField(controller: _reasonCtrl, decoration: const InputDecoration(labelText: 'Reason')),
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        onPressed: () async {
+                          final reason = _reasonCtrl.text.trim();
+                          if (reason.isEmpty) return;
+                          await store.applyStudentLeave(fromDate: ErpStore.todayIso, toDate: ErpStore.todayIso, reason: reason);
+                          _reasonCtrl.clear();
+                          if (context.mounted) showToast(context, 'Leave requested');
+                        },
+                        child: const Text('Submit Request'),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
-                FilledButton(onPressed: _submit, child: const Text('Submit Leave Request')),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Leave History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                if (list.isEmpty) Text('No leave requests yet.', style: TextStyle(color: c.muted)),
-                for (var i = 0; i < list.length; i++) ...[
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${list[i].from} to ${list[i].to}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(list[i].reason, style: TextStyle(color: c.muted, fontSize: 12)),
-                    trailing: StatusBadge(list[i].status),
+                for (final l in store.leaves)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AppCard(
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('${l.fromDate} → ${l.toDate}\n${l.reason}')),
+                          StatusBadge(l.status),
+                        ],
+                      ),
+                    ),
                   ),
-                  if (i < list.length - 1) const Divider(),
-                ],
               ],
             ),
-          ),
-        ],
-      ),
     );
   }
 }
 
 class TransportScreen extends StatelessWidget {
   const TransportScreen({super.key});
-
   @override
   Widget build(BuildContext context) {
-    final route = ErpScope.of(context).myRoute;
-    final c = ErpColors.of(context);
-
+    final route = ErpScope.of(context).currentStudent?.route;
     return Scaffold(
       appBar: AppBar(title: const Text('School Transport')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          HeroBanner(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      body: route == null
+          ? const Center(child: Text('No transport route assigned.'))
+          : ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                Text(route.name, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                const SizedBox(height: 4),
-                Text(route.bus, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text('Pickup ${route.pickup} · Drop ${route.drop}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                KeyValueRow(label: 'Driver', value: route.driver),
-                KeyValueRow(label: 'Contact', value: route.phone),
-                const SizedBox(height: 12),
-                const Text('Route Stops', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                for (var i = 0; i < route.stops.length; i++) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      children: [
-                        SizedBox(width: 26, child: Text('${i + 1}', style: TextStyle(color: c.muted))),
-                        Text(route.stops[i], style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                  if (i < route.stops.length - 1) const Divider(),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class LibraryScreen extends StatelessWidget {
-  const LibraryScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final books = ErpScope.of(context).myLibraryBooks;
-    final c = ErpColors.of(context);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Library')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (books.isEmpty) AppCard(child: Text('No library books issued.', style: TextStyle(color: c.muted))),
-          for (final b in books) ...[
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: Text(b.book, style: const TextStyle(fontWeight: FontWeight.w700))),
-                      StatusBadge(b.status),
+                      Text('${route.name} (${route.busNumber})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      KeyValueRow(label: 'Driver', value: route.driverName),
+                      KeyValueRow(label: 'Driver Phone', value: route.driverPhone),
+                      KeyValueRow(label: 'Pickup / Drop', value: '${route.pickupTime} / ${route.dropTime}'),
+                      KeyValueRow(label: 'Stops', value: route.stops.join(' → '), showDivider: false),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text('Issued ${b.issued} · Due ${b.due}', style: TextStyle(color: c.muted, fontSize: 12)),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-          ],
-        ],
-      ),
     );
   }
 }
 
-class EventsScreen extends StatelessWidget {
-  const EventsScreen({super.key});
+class LibraryScreen extends StatefulWidget {
+  const LibraryScreen({super.key});
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentLibrary().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final c = ErpColors.of(context);
+    final store = ErpScope.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Events & Holidays')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          AppCard(
-            child: Column(
-              children: [
-                for (var i = 0; i < seedEvents.length; i++) ...[
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(seedEvents[i].title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(seedEvents[i].date, style: TextStyle(color: c.muted, fontSize: 12)),
-                    trailing: StatusBadge(seedEvents[i].type),
-                  ),
-                  if (i < seedEvents.length - 1) const Divider(),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Library Books')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : store.library.isEmpty
+              ? const Center(child: Text('No books issued.'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: store.library
+                      .map((b) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: AppCard(
+                              child: Row(
+                                children: [
+                                  Expanded(child: Text('${b.title}\nDue: ${b.dueDate}')),
+                                  StatusBadge(b.status),
+                                ],
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+    );
+  }
+}
+
+class EventsScreen extends StatefulWidget {
+  const EventsScreen({super.key});
+  @override
+  State<EventsScreen> createState() => _EventsScreenState();
+}
+
+class _EventsScreenState extends State<EventsScreen> {
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentEvents().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ErpScope.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('School Calendar')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : store.events.isEmpty
+              ? const Center(child: Text('No upcoming events.'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: store.events
+                      .map((e) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: AppCard(child: Row(children: [Expanded(child: Text('${e.title}\n${e.date}')), StatusBadge(e.type)])),
+                          ))
+                      .toList(),
+                ),
     );
   }
 }
 
 class HelpDeskScreen extends StatefulWidget {
   const HelpDeskScreen({super.key});
-
   @override
   State<HelpDeskScreen> createState() => _HelpDeskScreenState();
 }
 
 class _HelpDeskScreenState extends State<HelpDeskScreen> {
-  final _ctrl = TextEditingController();
+  final _msgCtrl = TextEditingController();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ErpScope.of(context).loadStudentHelpdesk().catchError((_) {});
+      if (mounted) setState(() => _loading = false);
+    });
+  }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _msgCtrl.dispose();
     super.dispose();
-  }
-
-  void _send() {
-    if (_ctrl.text.trim().isEmpty) {
-      showToast(context, 'Please enter your question or concern');
-      return;
-    }
-    ErpScope.of(context).submitTicket(_ctrl.text);
-    _ctrl.clear();
-    showToast(context, 'Ticket submitted to School Office');
   }
 
   @override
   Widget build(BuildContext context) {
-    final tickets = ErpScope.of(context).myTickets;
-    final c = ErpColors.of(context);
-
+    final store = ErpScope.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Help Desk')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                TextField(
-                  controller: _ctrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'Submit a question or complaint'),
-                ),
-                const SizedBox(height: 12),
-                FilledButton(onPressed: _send, child: const Text('Submit Ticket')),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (tickets.isEmpty) Text('No support tickets yet.', style: TextStyle(color: c.muted)),
-                for (var i = 0; i < tickets.length; i++) ...[
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(tickets[i].subject, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: tickets[i].reply.isNotEmpty ? Text('Reply: ${tickets[i].reply}') : null,
-                    trailing: StatusBadge(tickets[i].status),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(controller: _msgCtrl, decoration: const InputDecoration(labelText: 'Inquiry to School Office')),
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        onPressed: () async {
+                          final msg = _msgCtrl.text.trim();
+                          if (msg.isEmpty) return;
+                          await store.createHelpdeskTicket(msg);
+                          _msgCtrl.clear();
+                          if (context.mounted) showToast(context, 'Inquiry sent');
+                        },
+                        child: const Text('Send Message'),
+                      ),
+                    ],
                   ),
-                  if (i < tickets.length - 1) const Divider(),
-                ],
+                ),
+                const SizedBox(height: 14),
+                for (final t in store.tickets)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AppCard(
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(t.reply != null ? '${t.message}\nReply: ${t.reply}' : t.message)),
+                          StatusBadge(t.status),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
-          ),
-        ],
-      ),
     );
   }
 }
 
 class NoticesScreen extends StatelessWidget {
   const NoticesScreen({super.key});
-
   @override
   Widget build(BuildContext context) {
     final notices = ErpScope.of(context).visibleNotices;
-    final c = ErpColors.of(context);
-
     return Scaffold(
       appBar: AppBar(title: const Text('Notices')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          for (final n in notices) ...[
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(n.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Text(n.body),
-                  const SizedBox(height: 6),
-                  Text(n.date, style: TextStyle(color: c.muted, fontSize: 12)),
-                ],
-              ),
+      body: notices.isEmpty
+          ? const Center(child: Text('No notices available.'))
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: notices
+                  .map((n) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: AppCard(child: Text('${n.title}\n\n${n.body}')),
+                      ))
+                  .toList(),
             ),
-            const SizedBox(height: 10),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final store = ErpScope.of(context);
-    final s = store.currentStudent!;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Student Profile')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          AppCard(
-            child: Column(
-              children: [
-                KeyValueRow(label: 'Student Name', value: s.name),
-                KeyValueRow(label: 'Class', value: s.cls),
-                KeyValueRow(label: 'Roll Number', value: '${s.roll}'),
-                KeyValueRow(label: 'Admission No.', value: s.admNo),
-                KeyValueRow(label: 'Parent / Guardian', value: s.guardian),
-                KeyValueRow(label: 'Phone', value: s.phone),
-                KeyValueRow(label: 'Class Teacher', value: s.classTeacher, showDivider: false),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              store.signOut();
-            },
-            child: const Text('Sign Out'),
-          ),
-        ],
-      ),
     );
   }
 }
