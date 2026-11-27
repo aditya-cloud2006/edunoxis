@@ -69,6 +69,9 @@ abstract final class AppSizes {
 
   static const double calendarDayHeight = 40;
   static const double calendarDot = 6;
+  static const double dateBlockSize = 52;
+  static const double quickGridCompactWidth = 340;
+  static const double quickGridAspectRatio = 0.95;
   static const double sheetHandleWidth = 36;
   static const double sheetHandleHeight = 4;
 

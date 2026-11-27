@@ -1,147 +1,480 @@
 import 'package:flutter/material.dart';
+import '../data/models.dart';
 import '../state/erp_store.dart';
-import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
 class ResultsScreen extends StatefulWidget {
   const ResultsScreen({super.key});
+
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
 }
 
 class _ResultsScreenState extends State<ResultsScreen> {
   bool _loading = true;
+  String? _error;
+  int _selectedIdx = 0;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentResults().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
     });
+    try {
+      await ErpScope.of(context).loadStudentResults();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _gradeForPct(int pct) {
+    if (pct >= 90) return 'A+';
+    if (pct >= 80) return 'A';
+    if (pct >= 70) return 'B+';
+    if (pct >= 60) return 'B';
+    if (pct >= 50) return 'C';
+    return 'D';
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Exam Results')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Exam Results',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : store.results.isEmpty
-              ? const Center(child: Text('No results published yet.'))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: store.results.map((ex) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: AppCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(children: [
-                              Expanded(child: Text('${ex.examName} (${ex.academicYear})', style: const TextStyle(fontWeight: FontWeight.w700))),
-                              StatusBadge('${ex.pct}%'),
-                            ]),
-                            const SizedBox(height: 8),
-                            for (final sb in ex.subjects) KeyValueRow(label: sb.subject, value: '${sb.score}/${sb.maxScore}'),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
+          ? const SkeletonLoader(itemCount: 4, showHero: true)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : store.results.isEmpty
+                  ? EmptyState(
+                      icon: Icons.bar_chart_rounded,
+                      title: 'No exam results yet',
+                      message: 'Published marks and grades will appear here after exams conclude.',
+                      actionLabel: 'Refresh',
+                      onAction: _load,
+                    )
+                  : _buildContent(context, store, p),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, ErpStore store, AppPalette p) {
+    final safeIdx = _selectedIdx.clamp(0, store.results.length - 1);
+    final ex = store.results[safeIdx];
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: AppSpacing.screenPadding(context),
+        children: [
+          if (store.results.length > 1) ...[
+            DateStrip(
+              items: [for (final r in store.results) r.examName],
+              selectedIndex: safeIdx,
+              onSelected: (i) => setState(() => _selectedIdx = i),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          AppCard(
+            child: Row(
+              children: [
+                ProgressRing(
+                  progress: ex.pct / 100,
+                  label: '${ex.pct}%',
+                  size: AppSizes.progressRingLg,
+                  color: ex.pct >= 75 ? p.success : (ex.pct >= 50 ? p.warning : p.danger),
                 ),
+                const SizedBox(width: AppSpacing.lg),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ex.examName, style: context.text.titleMedium),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        'Total: ${ex.total} / ${ex.max} · Grade ${_gradeForPct(ex.pct)}',
+                        style: context.text.titleSmall,
+                      ),
+                      const SizedBox(height: AppSpacing.xxs),
+                      Text('Academic Year ${ex.academicYear}', style: context.text.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xxl),
+          const SectionHeader(title: 'Subject Breakdown'),
+          const SizedBox(height: AppSpacing.sm),
+          for (final sb in ex.subjects) ...[
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(sb.subject, style: context.text.titleSmall)),
+                      Text('${sb.score} / ${sb.maxScore}', style: context.text.titleSmall),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  LinearProgressMeter(
+                    progress: sb.maxScore > 0 ? sb.score / sb.maxScore : 0,
+                    color: sb.maxScore > 0 && (sb.score / sb.maxScore) >= 0.75 ? p.success : p.brand,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+        ],
+      ),
     );
   }
 }
 
-class TimetableScreen extends StatelessWidget {
+class TimetableScreen extends StatefulWidget {
   const TimetableScreen({super.key});
+
+  @override
+  State<TimetableScreen> createState() => _TimetableScreenState();
+}
+
+class _TimetableScreenState extends State<TimetableScreen> {
+  static const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  late int _dayIdx;
+
+  @override
+  void initState() {
+    super.initState();
+    _dayIdx = (DateTime.now().weekday - 1).clamp(0, _days.length - 1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Timetable')),
+    final p = context.palette;
+    final dayLabel = _days[_dayIdx];
+    final periods = store.studentTimetable
+        .where((s) => s.day.toLowerCase().startsWith(dayLabel.toLowerCase()))
+        .toList();
+
+    return AppScaffold(
+      title: 'Timetable',
+      subtitle: store.currentStudent != null ? 'Class ${store.currentStudent!.className}' : null,
       body: store.studentTimetable.isEmpty
-          ? const Center(child: Text('No timetable published.'))
+          ? const EmptyState(
+              icon: Icons.schedule_rounded,
+              title: 'No timetable published',
+              message: 'Weekly periods assigned by your school office will appear here.',
+            )
           : ListView(
-              padding: const EdgeInsets.all(16),
-              children: store.studentTimetable
-                  .map((p) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: AppCard(child: KeyValueRow(label: '${p.day} · ${p.time}', value: '${p.subject} (${p.subtitle})', showDivider: false)),
-                      ))
-                  .toList(),
+              padding: AppSpacing.screenPadding(context),
+              children: [
+                DateStrip(
+                  items: _days,
+                  selectedIndex: _dayIdx,
+                  onSelected: (i) => setState(() => _dayIdx = i),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                if (periods.isEmpty)
+                  EmptyState(
+                    icon: Icons.weekend_outlined,
+                    title: 'No periods on $dayLabel',
+                    message: 'Select another weekday above to view its schedule.',
+                  )
+                else
+                  for (var i = 0; i < periods.length; i++) ...[
+                    AppCard(
+                      color: i == 0 ? p.brandSoft : p.surface,
+                      border: i == 0 ? BorderSide(color: p.brand, width: AppSizes.borderThin) : null,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: AppSizes.dateBlockSize,
+                            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                            decoration: BoxDecoration(
+                              color: i == 0 ? p.brand : p.surfaceAlt,
+                              borderRadius: AppRadius.input,
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'P${i + 1}',
+                                  style: context.text.bodySmall?.copyWith(
+                                    color: i == 0 ? p.onBrand : p.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  periods[i].time,
+                                  style: context.text.labelSmall?.copyWith(
+                                    color: i == 0 ? p.onBrand : p.textSecondary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(periods[i].subject, style: context.text.titleSmall),
+                                if (periods[i].subtitle.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Text(periods[i].subtitle, style: context.text.bodySmall),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (i == 0) const StatusChip('Next', compact: true),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+              ],
             ),
+    );
+  }
+}
+
+class HomeworkDetailScreen extends StatefulWidget {
+  final HomeworkItem item;
+
+  const HomeworkDetailScreen({super.key, required this.item});
+
+  @override
+  State<HomeworkDetailScreen> createState() => _HomeworkDetailScreenState();
+}
+
+class _HomeworkDetailScreenState extends State<HomeworkDetailScreen> {
+  bool _submitting = false;
+  late bool _submitted;
+
+  @override
+  void initState() {
+    super.initState();
+    _submitted = widget.item.submittedByMe;
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || _submitted) return;
+    setState(() => _submitting = true);
+    try {
+      await ErpScope.of(context).submitHomework(widget.item.id);
+      if (!mounted) return;
+      setState(() {
+        _submitted = true;
+        _submitting = false;
+      });
+      showAppSnackBar(context, 'Homework marked as submitted');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      showAppSnackBar(context, e.toString(), isError: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hw = widget.item;
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Assignment Detail',
+      bottomBar: _submitted
+          ? null
+          : PrimaryButton(
+              label: 'Mark as Submitted',
+              loading: _submitting,
+              icon: Icons.check_circle_outline_rounded,
+              onPressed: _submit,
+            ),
+      body: ListView(
+        padding: AppSpacing.screenPadding(context),
+        children: [
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    SubjectTag(hw.subject),
+                    const Spacer(),
+                    StatusChip(_submitted ? 'SUBMITTED' : 'PENDING'),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(hw.title, style: context.text.headlineSmall),
+                const SizedBox(height: AppSpacing.md),
+                InfoRow(label: 'Due Date', value: formatIndianDate(hw.dueDate), icon: Icons.event_rounded),
+                if (hw.teacherName.isNotEmpty)
+                  InfoRow(label: 'Assigned By', value: hw.teacherName, icon: Icons.person_outline_rounded),
+                InfoRow(
+                  label: 'Class',
+                  value: hw.className.isNotEmpty ? hw.className : (ErpScope.of(context).currentStudent?.className ?? '—'),
+                  showDivider: false,
+                  icon: Icons.school_outlined,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Instructions & Attachments', style: context.text.titleMedium),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Complete "${hw.title}" for ${hw.subject} and submit before ${formatIndianDate(hw.dueDate)}.',
+                  style: context.text.bodyMedium?.copyWith(color: p.textSecondary),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppListTile(
+                  icon: Icons.attach_file_rounded,
+                  title: 'No attachments uploaded',
+                  subtitle: 'Submit offline in notebook or mark completed below',
+                  iconColor: p.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class DiaryScreen extends StatefulWidget {
   const DiaryScreen({super.key});
+
   @override
   State<DiaryScreen> createState() => _DiaryScreenState();
 }
 
 class _DiaryScreenState extends State<DiaryScreen> {
   bool _loading = true;
+  String? _error;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentDiary().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
     });
+    try {
+      await ErpScope.of(context).loadStudentDiary();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final c = ErpColors.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Class Diary')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Class Diary',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : store.diary.isEmpty
-              ? const Center(child: Text('No diary notes yet.'))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: store.diary
-                      .map((d) => Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: AppCard(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('${d.subject} · ${d.toLabel}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  const SizedBox(height: 4),
-                                  Text(d.text, style: TextStyle(color: c.muted)),
+          ? const SkeletonLoader(itemCount: 4)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : store.diary.isEmpty
+                  ? EmptyState(
+                      icon: Icons.menu_book_rounded,
+                      title: 'No diary notes yet',
+                      message: 'Daily classroom remarks from teachers will appear here.',
+                      actionLabel: 'Refresh',
+                      onAction: _load,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: AppSpacing.screenPadding(context),
+                        itemCount: store.diary.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
+                        itemBuilder: (_, idx) {
+                          final d = store.diary[idx];
+                          return AppCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    SubjectTag(d.subject),
+                                    const SizedBox(width: AppSpacing.sm),
+                                    Expanded(
+                                      child: Text(
+                                        d.toLabel,
+                                        style: context.text.bodySmall,
+                                        textAlign: TextAlign.end,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                Text(d.text, style: context.text.bodyMedium),
+                                if (d.authorName.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpacing.sm),
+                                  Text(
+                                    '— ${d.authorName}',
+                                    style: context.text.bodySmall?.copyWith(color: p.textSecondary),
+                                  ),
                                 ],
-                              ),
+                              ],
                             ),
-                          ))
-                      .toList(),
-                ),
+                          );
+                        },
+                      ),
+                    ),
     );
   }
 }
 
 class LeaveScreen extends StatefulWidget {
   const LeaveScreen({super.key});
+
   @override
   State<LeaveScreen> createState() => _LeaveScreenState();
 }
 
 class _LeaveScreenState extends State<LeaveScreen> {
   final _reasonCtrl = TextEditingController();
+  DateTimeRange _range = DateTimeRange(start: DateTime.now(), end: DateTime.now());
   bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  String? _reasonErr;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentLeaves().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
@@ -150,81 +483,211 @@ class _LeaveScreenState extends State<LeaveScreen> {
     super.dispose();
   }
 
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await ErpScope.of(context).loadStudentLeaves();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _iso(DateTime d) => d.toIso8601String().substring(0, 10);
+
+  Future<void> _pickRange() async {
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime.now().subtract(const Duration(days: 30)),
+      lastDate: DateTime.now().add(const Duration(days: 180)),
+      initialDateRange: _range,
+    );
+    if (picked != null) setState(() => _range = picked);
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final reason = _reasonCtrl.text.trim();
+    if (reason.length < 3) {
+      setState(() => _reasonErr = 'Enter a short reason for leave (min 3 characters).');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _reasonErr = null;
+    });
+    try {
+      await ErpScope.of(context).applyStudentLeave(
+        fromDate: _iso(_range.start),
+        toDate: _iso(_range.end),
+        reason: reason,
+      );
+      _reasonCtrl.clear();
+      if (mounted) showAppSnackBar(context, 'Leave request submitted');
+    } catch (e) {
+      if (mounted) showAppSnackBar(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Leave Requests')),
+    return AppScaffold(
+      title: 'Leave Requests',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+          ? const SkeletonLoader(itemCount: 4)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: AppSpacing.screenPadding(context),
                     children: [
-                      const Text('Apply Leave for Today', style: TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 8),
-                      TextField(controller: _reasonCtrl, decoration: const InputDecoration(labelText: 'Reason')),
-                      const SizedBox(height: 10),
-                      FilledButton(
-                        onPressed: () async {
-                          final reason = _reasonCtrl.text.trim();
-                          if (reason.isEmpty) return;
-                          await store.applyStudentLeave(fromDate: ErpStore.todayIso, toDate: ErpStore.todayIso, reason: reason);
-                          _reasonCtrl.clear();
-                          if (context.mounted) showToast(context, 'Leave requested');
-                        },
-                        child: const Text('Submit Request'),
+                      AppCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text('Apply for Leave', style: context.text.titleMedium),
+                            const SizedBox(height: AppSpacing.md),
+                            AppListTile(
+                              icon: Icons.date_range_rounded,
+                              title: 'Leave Dates',
+                              subtitle: '${formatIndianDate(_iso(_range.start))} → ${formatIndianDate(_iso(_range.end))}',
+                              onTap: _pickRange,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            AppTextField(
+                              controller: _reasonCtrl,
+                              label: 'Reason',
+                              hint: 'e.g. Family function or medical checkup',
+                              errorText: _reasonErr,
+                              maxLines: 2,
+                              textInputAction: TextInputAction.done,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            PrimaryButton(
+                              label: 'Submit Leave Request',
+                              loading: _submitting,
+                              onPressed: _submit,
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(height: AppSpacing.xxl),
+                      const SectionHeader(title: 'History'),
+                      const SizedBox(height: AppSpacing.sm),
+                      if (store.leaves.isEmpty)
+                        const AppCard(
+                          child: EmptyState(
+                            icon: Icons.event_available_rounded,
+                            title: 'No leave requests yet',
+                            message: 'Submitted leave applications will show their approval status here.',
+                          ),
+                        )
+                      else
+                        for (final l in store.leaves) ...[
+                          AppCard(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${formatIndianDate(l.fromDate)} → ${formatIndianDate(l.toDate)}',
+                                        style: context.text.titleSmall,
+                                      ),
+                                      const SizedBox(height: AppSpacing.xs),
+                                      Text(l.reason, style: context.text.bodySmall),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                StatusChip(l.status),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                        ],
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                for (final l in store.leaves)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      child: Row(
-                        children: [
-                          Expanded(child: Text('${l.fromDate} → ${l.toDate}\n${l.reason}')),
-                          StatusBadge(l.status),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
     );
   }
 }
 
 class TransportScreen extends StatelessWidget {
   const TransportScreen({super.key});
+
   @override
   Widget build(BuildContext context) {
     final route = ErpScope.of(context).currentStudent?.route;
-    return Scaffold(
-      appBar: AppBar(title: const Text('School Transport')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'School Transport',
       body: route == null
-          ? const Center(child: Text('No transport route assigned.'))
+          ? const EmptyState(
+              icon: Icons.directions_bus_outlined,
+              title: 'No bus route assigned',
+              message: 'Contact your school transport desk if bus service is required.',
+            )
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: AppSpacing.screenPadding(context),
               children: [
-                AppCard(
+                HeroSurface(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${route.name} (${route.busNumber})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 8),
-                      KeyValueRow(label: 'Driver', value: route.driverName),
-                      KeyValueRow(label: 'Driver Phone', value: route.driverPhone),
-                      KeyValueRow(label: 'Pickup / Drop', value: '${route.pickupTime} / ${route.dropTime}'),
-                      KeyValueRow(label: 'Stops', value: route.stops.join(' → '), showDivider: false),
+                      Text('ASSIGNED ROUTE', style: context.text.labelSmall?.copyWith(color: p.heroMuted)),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(route.name, style: context.text.headlineSmall?.copyWith(color: p.heroText)),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text('Bus No. ${route.busNumber}', style: context.text.bodySmall?.copyWith(color: p.heroMuted)),
                     ],
                   ),
                 ),
+                const SizedBox(height: AppSpacing.lg),
+                AppCard(
+                  child: Column(
+                    children: [
+                      InfoRow(label: 'Driver Name', value: route.driverName, icon: Icons.person_outline_rounded),
+                      InfoRow(label: 'Driver Phone', value: route.driverPhone, icon: Icons.phone_outlined),
+                      InfoRow(
+                        label: 'Pickup / Drop',
+                        value: '${route.pickupTime} / ${route.dropTime}',
+                        showDivider: false,
+                        icon: Icons.schedule_rounded,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xxl),
+                const SectionHeader(title: 'Route Stops'),
+                const SizedBox(height: AppSpacing.sm),
+                if (route.stops.isEmpty)
+                  const AppCard(child: EmptyState(icon: Icons.pin_drop_outlined, title: 'Stops not listed'))
+                else
+                  AppCard(
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < route.stops.length; i++)
+                          InfoRow(
+                            label: 'Stop ${i + 1}',
+                            value: route.stops[i],
+                            icon: Icons.location_on_outlined,
+                            showDivider: i != route.stops.length - 1,
+                          ),
+                      ],
+                    ),
+                  ),
               ],
             ),
     );
@@ -233,91 +696,184 @@ class TransportScreen extends StatelessWidget {
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
+
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
   bool _loading = true;
+  String? _error;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentLibrary().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
     });
+    try {
+      await ErpScope.of(context).loadStudentLibrary();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Library Books')),
+    return AppScaffold(
+      title: 'Library Books',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : store.library.isEmpty
-              ? const Center(child: Text('No books issued.'))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: store.library
-                      .map((b) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: AppCard(
-                              child: Row(
-                                children: [
-                                  Expanded(child: Text('${b.title}\nDue: ${b.dueDate}')),
-                                  StatusBadge(b.status),
-                                ],
-                              ),
-                            ),
-                          ))
-                      .toList(),
-                ),
+          ? const SkeletonLoader(itemCount: 4)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : store.library.isEmpty
+                  ? EmptyState(
+                      icon: Icons.local_library_outlined,
+                      title: 'No books issued',
+                      message: 'Books checked out from the school library will appear here.',
+                      actionLabel: 'Refresh',
+                      onAction: _load,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: AppSpacing.screenPadding(context),
+                        itemCount: store.library.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+                        itemBuilder: (_, idx) {
+                          final b = store.library[idx];
+                          return AppListTile(
+                            icon: Icons.menu_book_rounded,
+                            title: b.title,
+                            subtitle: '${b.author.isNotEmpty ? '${b.author} · ' : ''}Due ${formatIndianDate(b.dueDate)}',
+                            trailing: StatusChip(b.status, compact: true),
+                          );
+                        },
+                      ),
+                    ),
     );
   }
 }
 
 class EventsScreen extends StatefulWidget {
   const EventsScreen({super.key});
+
   @override
   State<EventsScreen> createState() => _EventsScreenState();
 }
 
 class _EventsScreenState extends State<EventsScreen> {
   bool _loading = true;
+  String? _error;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentEvents().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
     });
+    try {
+      await ErpScope.of(context).loadStudentEvents();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('School Calendar')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'School Calendar',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : store.events.isEmpty
-              ? const Center(child: Text('No upcoming events.'))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: store.events
-                      .map((e) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: AppCard(child: Row(children: [Expanded(child: Text('${e.title}\n${e.date}')), StatusBadge(e.type)])),
-                          ))
-                      .toList(),
-                ),
+          ? const SkeletonLoader(itemCount: 4)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : store.events.isEmpty
+                  ? EmptyState(
+                      icon: Icons.event_outlined,
+                      title: 'No upcoming events',
+                      message: 'Holidays, PTMs, and exam schedules will be listed here.',
+                      actionLabel: 'Refresh',
+                      onAction: _load,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: AppSpacing.screenPadding(context),
+                        itemCount: store.events.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+                        itemBuilder: (_, idx) {
+                          final e = store.events[idx];
+                          final dt = DateTime.tryParse(e.date);
+                          const mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                          return AppCard(
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: AppSizes.dateBlockSize,
+                                  height: AppSizes.dateBlockSize,
+                                  decoration: BoxDecoration(
+                                    color: p.brandSoft,
+                                    borderRadius: AppRadius.input,
+                                    border: Border.all(color: p.dangerBorder, width: AppSizes.borderThin),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        dt != null ? '${dt.day}' : '--',
+                                        style: context.text.titleSmall?.copyWith(color: p.brandText),
+                                      ),
+                                      Text(
+                                        dt != null ? mon[dt.month - 1] : '',
+                                        style: context.text.labelSmall?.copyWith(color: p.brandText),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(e.title, style: context.text.titleSmall),
+                                      const SizedBox(height: AppSpacing.xxs),
+                                      Text(formatIndianDate(e.date), style: context.text.bodySmall),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                StatusChip(e.type, compact: true),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
     );
   }
 }
 
 class HelpDeskScreen extends StatefulWidget {
   const HelpDeskScreen({super.key});
+
   @override
   State<HelpDeskScreen> createState() => _HelpDeskScreenState();
 }
@@ -325,14 +881,14 @@ class HelpDeskScreen extends StatefulWidget {
 class _HelpDeskScreenState extends State<HelpDeskScreen> {
   final _msgCtrl = TextEditingController();
   bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  String? _inputErr;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ErpScope.of(context).loadStudentHelpdesk().catchError((_) {});
-      if (mounted) setState(() => _loading = false);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
@@ -341,83 +897,183 @@ class _HelpDeskScreenState extends State<HelpDeskScreen> {
     super.dispose();
   }
 
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await ErpScope.of(context).loadStudentHelpdesk();
+    } catch (e) {
+      if (mounted) _error = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _send() async {
+    if (_submitting) return;
+    final msg = _msgCtrl.text.trim();
+    if (msg.length < 4) {
+      setState(() => _inputErr = 'Describe your question in a few words.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inputErr = null;
+    });
+    try {
+      await ErpScope.of(context).createHelpdeskTicket(msg);
+      _msgCtrl.clear();
+      if (mounted) showAppSnackBar(context, 'Inquiry sent to school office');
+    } catch (e) {
+      if (mounted) showAppSnackBar(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Help Desk')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Help Desk',
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+          ? const SkeletonLoader(itemCount: 4)
+          : _error != null
+              ? ErrorState(message: _error!, onRetry: _load)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: AppSpacing.screenPadding(context),
                     children: [
-                      TextField(controller: _msgCtrl, decoration: const InputDecoration(labelText: 'Inquiry to School Office')),
-                      const SizedBox(height: 10),
-                      FilledButton(
-                        onPressed: () async {
-                          final msg = _msgCtrl.text.trim();
-                          if (msg.isEmpty) return;
-                          await store.createHelpdeskTicket(msg);
-                          _msgCtrl.clear();
-                          if (context.mounted) showToast(context, 'Inquiry sent');
-                        },
-                        child: const Text('Send Message'),
+                      AppCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text('Contact School Office', style: context.text.titleMedium),
+                            const SizedBox(height: AppSpacing.md),
+                            AppTextField(
+                              controller: _msgCtrl,
+                              label: 'Your Question or Request',
+                              hint: 'e.g. Request bonafide certificate copy',
+                              errorText: _inputErr,
+                              maxLines: 3,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            PrimaryButton(
+                              label: 'Send Inquiry',
+                              loading: _submitting,
+                              icon: Icons.send_rounded,
+                              onPressed: _send,
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(height: AppSpacing.xxl),
+                      const SectionHeader(title: 'Past Inquiries'),
+                      const SizedBox(height: AppSpacing.sm),
+                      if (store.tickets.isEmpty)
+                        const AppCard(
+                          child: EmptyState(
+                            icon: Icons.support_agent_rounded,
+                            title: 'No inquiries yet',
+                            message: 'Questions you send to the office and their replies appear here.',
+                          ),
+                        )
+                      else
+                        for (final t in store.tickets) ...[
+                          AppCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: Text(t.message, style: context.text.titleSmall)),
+                                    const SizedBox(width: AppSpacing.sm),
+                                    StatusChip(t.status, compact: true),
+                                  ],
+                                ),
+                                if (t.reply != null && t.reply!.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpacing.md),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(AppSpacing.md),
+                                    decoration: BoxDecoration(
+                                      color: p.surfaceAlt,
+                                      borderRadius: AppRadius.input,
+                                    ),
+                                    child: Text('Office Reply: ${t.reply}', style: context.text.bodySmall),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                        ],
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                for (final t in store.tickets)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      child: Row(
-                        children: [
-                          Expanded(child: Text(t.reply != null ? '${t.message}\nReply: ${t.reply}' : t.message)),
-                          StatusBadge(t.status),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
     );
   }
 }
 
 class NoticesScreen extends StatelessWidget {
   const NoticesScreen({super.key});
+
   @override
   Widget build(BuildContext context) {
     final notices = ErpScope.of(context).visibleNotices;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Notices')),
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Notices & Circulars',
       body: notices.isEmpty
-          ? const Center(child: Text('No notices available.'))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: notices
-                  .map((n) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: AppCard(child: Text('${n.title}\n\n${n.body}')),
-                      ))
-                  .toList(),
+          ? const EmptyState(
+              icon: Icons.campaign_outlined,
+              title: 'No notices posted',
+              message: 'Announcements published by your institution will appear here.',
+            )
+          : ListView.separated(
+              padding: AppSpacing.screenPadding(context),
+              itemCount: notices.length,
+              separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
+              itemBuilder: (_, idx) {
+                final n = notices[idx];
+                return AppCard(
+                  onTap: () => showAppBottomSheet<void>(
+                    context: context,
+                    title: n.title,
+                    builder: (ctx) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        StatusChip(n.audience),
+                        const SizedBox(height: AppSpacing.md),
+                        Text(n.body, style: ctx.text.bodyMedium),
+                      ],
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: Text(n.title, style: context.text.titleSmall)),
+                          const SizedBox(width: AppSpacing.sm),
+                          StatusChip(n.audience, compact: true),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(n.body, style: context.text.bodyMedium?.copyWith(color: p.textSecondary)),
+                    ],
+                  ),
+                );
+              },
             ),
     );
-  }
-}
-
-class HomeworkDetailScreen extends StatelessWidget {
-  final dynamic item;
-  const HomeworkDetailScreen({super.key, required this.item});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(appBar: AppBar(title: const Text('Homework')), body: const SizedBox.shrink());
   }
 }
 
@@ -426,6 +1082,110 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(appBar: AppBar(title: const Text('Profile')), body: const SizedBox.shrink());
+    final store = ErpScope.of(context);
+    final st = store.currentStudent;
+    final p = context.palette;
+
+    return AppScaffold(
+      title: 'Profile & Settings',
+      body: ListView(
+        padding: AppSpacing.screenPadding(context),
+        children: [
+          if (st != null) ...[
+            HeroSurface(
+              child: Row(
+                children: [
+                  Avatar(name: st.name, size: AppSizes.avatarLg, inverted: true),
+                  const SizedBox(width: AppSpacing.lg),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(st.name, style: context.text.headlineSmall?.copyWith(color: p.heroText)),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Text(
+                          'Class ${st.className} · Roll #${st.roll}',
+                          style: context.text.bodyMedium?.copyWith(color: p.heroMuted),
+                        ),
+                        Text(
+                          '${store.schoolName} · ${st.admNo}',
+                          style: context.text.bodySmall?.copyWith(color: p.heroMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Student & Guardian Info', style: context.text.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  InfoRow(label: 'Admission No', value: st.admNo, icon: Icons.badge_outlined),
+                  InfoRow(label: 'Class Teacher', value: st.classTeacherName, icon: Icons.person_outline_rounded),
+                  InfoRow(label: 'Guardian Name', value: st.guardianName, icon: Icons.family_restroom_rounded),
+                  InfoRow(
+                    label: 'Guardian Phone',
+                    value: st.guardianPhone,
+                    showDivider: false,
+                    icon: Icons.phone_outlined,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Appearance', style: context.text.titleMedium),
+                const SizedBox(height: AppSpacing.xs),
+                Text('Switch between Light, Dark, or follow system setting.', style: context.text.bodySmall),
+                const SizedBox(height: AppSpacing.md),
+                SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode_rounded, size: AppSizes.inlineIcon)),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_rounded, size: AppSizes.inlineIcon)),
+                    ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto_rounded, size: AppSizes.inlineIcon)),
+                  ],
+                  selected: {store.themeMode},
+                  onSelectionChanged: (s) => store.setThemeMode(s.first),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          AppCard(
+            child: Column(
+              children: [
+                const InfoRow(label: 'App Version', value: AppPalette.appVersionLabel, showDivider: false, icon: Icons.info_outline_rounded),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          SecondaryButton(
+            label: 'Sign Out',
+            icon: Icons.logout_rounded,
+            onPressed: () async {
+              final ok = await showConfirmDialog(
+                context: context,
+                title: 'Sign out?',
+                message: 'Your saved session on this device will be cleared.',
+                confirmLabel: 'Sign Out',
+                destructive: true,
+              );
+              if (ok && context.mounted) {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                await store.signOut();
+              }
+            },
+          ),
+        ],
+      ),
+    );
   }
 }

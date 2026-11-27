@@ -130,7 +130,7 @@ class HomeTab extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           LayoutBuilder(
             builder: (context, constraints) {
-              final cols = constraints.maxWidth < 340 ? 3 : 4;
+              final cols = constraints.maxWidth < AppSizes.quickGridCompactWidth ? 3 : 4;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -139,7 +139,7 @@ class HomeTab extends StatelessWidget {
                   crossAxisCount: cols,
                   mainAxisSpacing: AppSpacing.sm,
                   crossAxisSpacing: AppSpacing.sm,
-                  childAspectRatio: 0.95,
+                  childAspectRatio: AppSizes.quickGridAspectRatio,
                 ),
                 itemBuilder: (_, idx) {
                   final item = quickActions[idx];
