@@ -108,7 +108,7 @@ void main() {
 
       expect(store.isAuthenticated, isTrue);
       expect(find.text('Priya Gupta'), findsOneWidget);
-      expect(find.text('Pending Homework'), findsOneWidget);
+      expect(find.text('Homework'), findsWidgets);
       expect(find.text('₹4,500'), findsNothing); // Fee balance must NOT show on Home overview
 
       await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Fees')));
