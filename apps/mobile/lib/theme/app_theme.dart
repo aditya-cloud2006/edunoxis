@@ -1,161 +1,194 @@
 import 'package:flutter/material.dart';
+import 'tokens.dart';
 
-/// Application palette tokens matching the School ERP Apple Liquid Glass + Crimson/Rose-Red theme.
+export 'tokens.dart';
+
+/// Temporary compatibility helper removed once all screens migrate to `context.palette`.
 class ErpColors {
-  final Color bg;
-  final Color panel;
-  final Color panel2;
-  final Color border;
-  final Color text;
-  final Color muted;
-  final Color red;
-  final Color accent2;
-  final Color onRed;
-  final Color okBg;
-  final Color okText;
-  final Color okBorder;
-  final Color warnBg;
-  final Color warnText;
-  final Color warnBorder;
-
-  const ErpColors({
-    required this.bg,
-    required this.panel,
-    required this.panel2,
-    required this.border,
-    required this.text,
-    required this.muted,
-    required this.red,
-    required this.accent2,
-    required this.onRed,
-    required this.okBg,
-    required this.okText,
-    required this.okBorder,
-    required this.warnBg,
-    required this.warnText,
-    required this.warnBorder,
-  });
-
-  static const dark = ErpColors(
-    bg: Color(0xFF0C090A),
-    panel: Color(0xE6181113),
-    panel2: Color(0xFF22171A),
-    border: Color(0x1FFFFFFF),
-    text: Color(0xFFF9F6F7),
-    muted: Color(0xFFA6999E),
-    red: Color(0xFFE11D2E),
-    accent2: Color(0xFFFB7185),
-    onRed: Colors.white,
-    okBg: Color(0x2410B981),
-    okText: Color(0xFF34D399),
-    okBorder: Color(0x5934D399),
-    warnBg: Color(0x24F59E0B),
-    warnText: Color(0xFFFBBF24),
-    warnBorder: Color(0x61FBBF24),
-  );
-
-  static const light = ErpColors(
-    bg: Color(0xFFFAF7F8),
-    panel: Color(0xEBFDFCFC),
-    panel2: Color(0xFFFDF4F5),
-    border: Color(0x180F172A),
-    text: Color(0xFF141417),
-    muted: Color(0xFF645B60),
-    red: Color(0xFFE11D2E),
-    accent2: Color(0xFFF43F5E),
-    onRed: Colors.white,
-    okBg: Color(0x1F10B981),
-    okText: Color(0xFF047857),
-    okBorder: Color(0x5910B981),
-    warnBg: Color(0x1FD97706),
-    warnText: Color(0xFFB45309),
-    warnBorder: Color(0x59D97706),
-  );
-
-  static ErpColors of(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark ? dark : light;
-  }
+  final AppPalette _p;
+  const ErpColors._(this._p);
+  static ErpColors of(BuildContext context) => ErpColors._(context.palette);
+  Color get muted => _p.textSecondary;
+  Color get red => _p.brandText;
+  Color get onRed => _p.onBrand;
+  Color get panel => _p.surface;
+  Color get border => _p.border;
 }
 
 ThemeData buildAppTheme(Brightness brightness) {
-  final c = brightness == Brightness.dark ? ErpColors.dark : ErpColors.light;
+  final p = brightness == Brightness.dark ? AppPalette.dark : AppPalette.light;
+  final textTheme = AppTypography.buildTextTheme(p);
+
   final scheme = ColorScheme(
     brightness: brightness,
-    primary: c.red,
-    onPrimary: c.onRed,
-    secondary: c.accent2,
-    onSecondary: c.onRed,
-    error: c.red,
-    onError: c.onRed,
-    surface: c.panel,
-    onSurface: c.text,
+    primary: p.brand,
+    onPrimary: p.onBrand,
+    primaryContainer: p.brandSoft,
+    onPrimaryContainer: p.brandText,
+    secondary: p.brandText,
+    onSecondary: p.onBrand,
+    secondaryContainer: p.surfaceAlt,
+    onSecondaryContainer: p.textPrimary,
+    error: p.danger,
+    onError: p.onBrand,
+    errorContainer: p.dangerBg,
+    onErrorContainer: p.danger,
+    surface: p.surface,
+    onSurface: p.textPrimary,
+    onSurfaceVariant: p.textSecondary,
+    outline: p.border,
+    outlineVariant: p.border,
+    surfaceContainerHighest: p.surfaceAlt,
   );
 
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
+    fontFamily: AppTypography.fontFamily,
     colorScheme: scheme,
-    scaffoldBackgroundColor: c.bg,
+    textTheme: textTheme,
+    scaffoldBackgroundColor: p.background,
+    extensions: [p],
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+      },
+    ),
     appBarTheme: AppBarTheme(
-      backgroundColor: c.panel,
-      foregroundColor: c.text,
+      backgroundColor: p.surface,
+      foregroundColor: p.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
+      centerTitle: false,
       surfaceTintColor: Colors.transparent,
-      shape: Border(bottom: BorderSide(color: c.border)),
+      titleTextStyle: AppTypography.subtitle.copyWith(color: p.textPrimary),
+      shape: Border(bottom: BorderSide(color: p.border, width: AppSizes.borderThin)),
+      iconTheme: IconThemeData(color: p.textPrimary, size: AppSizes.inlineIcon),
+    ),
+    cardTheme: CardThemeData(
+      color: p.surface,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.card,
+        side: BorderSide(color: p.border, width: AppSizes.borderThin),
+      ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: c.panel,
-      indicatorColor: c.red.withValues(alpha: 0.14),
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      indicatorColor: p.brandSoft,
+      indicatorShape: const RoundedRectangleBorder(borderRadius: AppRadius.pill),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
-        return TextStyle(
-          fontSize: 11,
+        return AppTypography.overline.copyWith(
+          color: selected ? p.brandText : p.textSecondary,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: selected ? c.red : c.muted,
         );
       }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
-        return IconThemeData(color: selected ? c.red : c.muted, size: 22);
+        return IconThemeData(
+          color: selected ? p.brandText : p.textSecondary,
+          size: AppSizes.navIcon,
+        );
       }),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: c.panel2,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      fillColor: p.surfaceAlt,
+      isDense: false,
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: c.border),
+        borderRadius: AppRadius.input,
+        borderSide: BorderSide(color: p.border, width: AppSizes.borderThin),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: c.border),
+        borderRadius: AppRadius.input,
+        borderSide: BorderSide(color: p.border, width: AppSizes.borderThin),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: c.red, width: 1.5),
+        borderRadius: AppRadius.input,
+        borderSide: BorderSide(color: p.brand, width: AppSizes.borderFocus),
       ),
-      labelStyle: TextStyle(color: c.muted, fontSize: 13),
+      errorBorder: OutlineInputBorder(
+        borderRadius: AppRadius.input,
+        borderSide: BorderSide(color: p.danger, width: AppSizes.borderFocus),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: AppRadius.input,
+        borderSide: BorderSide(color: p.danger, width: AppSizes.borderFocus),
+      ),
+      labelStyle: AppTypography.body.copyWith(color: p.textSecondary),
+      hintStyle: AppTypography.body.copyWith(color: p.textSecondary),
+      helperStyle: AppTypography.caption.copyWith(color: p.textSecondary),
+      errorStyle: AppTypography.caption.copyWith(color: p.danger),
+      prefixIconColor: p.textSecondary,
+      suffixIconColor: p.textSecondary,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: c.red,
-        foregroundColor: c.onRed,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+        backgroundColor: p.brand,
+        foregroundColor: p.onBrand,
+        disabledBackgroundColor: p.surfaceAlt,
+        disabledForegroundColor: p.textSecondary,
+        minimumSize: const Size(0, AppSizes.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.card),
+        textStyle: AppTypography.button,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: c.text,
-        side: BorderSide(color: c.border),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        foregroundColor: p.textPrimary,
+        side: BorderSide(color: p.border, width: AppSizes.borderThin),
+        minimumSize: const Size(0, AppSizes.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.card),
+        textStyle: AppTypography.button,
       ),
     ),
-    dividerTheme: DividerThemeData(color: c.border, thickness: 1, space: 1),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: p.brandText,
+        minimumSize: const Size(AppSizes.touchMin, AppSizes.buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.card),
+        textStyle: AppTypography.button,
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(0, AppSizes.buttonHeight)),
+        textStyle: const WidgetStatePropertyAll(AppTypography.button),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? p.brandText : p.textSecondary,
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? p.brandSoft : p.surfaceAlt,
+        ),
+        side: WidgetStatePropertyAll(BorderSide(color: p.border, width: AppSizes.borderThin)),
+        shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: AppRadius.card)),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.sheet,
+        side: BorderSide(color: p.border, width: AppSizes.borderThin),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
+      ),
+    ),
+    dividerTheme: DividerThemeData(color: p.border, thickness: AppSizes.borderThin, space: AppSizes.borderThin),
   );
 }

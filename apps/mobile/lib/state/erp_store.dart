@@ -125,6 +125,12 @@ class ErpStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setThemeMode(ThemeMode mode) {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    notifyListeners();
+  }
+
   Future<void> _writeSecure(String key, String? val) async {
     final s = _storage;
     if (s == null) return;

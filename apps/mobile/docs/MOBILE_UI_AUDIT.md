@@ -1,0 +1,24 @@
+# Edunoxis Mobile UI Audit (`apps/mobile`)
+
+Audited every existing theme, widget, and screen file under `apps/mobile/lib/` prior to redesign.
+
+## 1. Design System & Token Audit
+
+| Area | Current State & Issues | Planned Redesign |
+|---|---|---|
+| `lib/theme/app_theme.dart` | Only defines `ErpColors` (surfaces, `red`, `accent2`, `ok*`, `warn*`). Lacks spacing scale, radius scale, elevation/stroke rules, `danger`/`info` status tokens, `ThemeExtension`, and typography hierarchy. Uses semi-transparent alpha backgrounds (`0xE6181113`, `0xEBFDFCFC`) without consistent surface tone stepping. | Introduce `AppSpacing`, `AppRadius`, `AppDurations`, `AppColors` (`ThemeExtension<AppPalette>`), semantic `success`/`warning`/`danger`/`info` + soft background tints, bundled `Inter` `TextTheme` (Display 28/700, Title 20/600, Subtitle 16/600, Body 14/400, Caption 12/500, Button 14/600), and accessible text contrast across dark/light modes. |
+| `lib/widgets/common.dart` | Only has `formatRupee`, `ThemeToggleIcon`, `AppCard` (shadowed glass), `HeroBanner`, `StatusBadge` (no icon pairing, raw `Colors.white*`), `KeyValueRow` (no wrapping safeguard on narrow 320dp screens), and `showToast`. Missing `AppScaffold`, `SectionHeader`, `PrimaryButton`, `SecondaryButton`, `AppTextField`, `OtpInput` (6 boxes), `Avatar`, `ChildSwitcher`, `StatTile`, `ProgressBar`/`ProgressRing`, `EmptyState`, `ErrorState`, `SkeletonLoader`, `ConfirmDialog`, `MonthCalendarGrid`. | Build a single reusable UI component library in `lib/widgets/` with >=48dp touch targets, `Semantics` labels, safe wrapping (`Expanded` / `Flexible`), skeleton loading states, and zero raw `Color(...)` or magic spacing inside screens. |
+| Typography & Icons | Relies on default system font with ad-hoc `fontSize: 11/12/13/15/16/17/20/22` scattered across screens; mixes sharp/outlined icons (`Icons.currency_rupee`, `Icons.bar_chart`, `Icons.edit_note`, `Icons.menu`). | Bundle offline-safe `Inter` font weights (Regular, Medium, SemiBold, Bold) in `assets/fonts/` and standardize on Material rounded icons (`Icons.*_rounded`, 24dp navigation / 20dp inline). |
+
+## 2. Screen-by-Screen Audit
+
+| Screen | File | Current Issues Found |
+|---|---|---|
+| Login & Force Password | `lib/screens/login_screen.dart` | Standard `TextField` for OTP instead of 6-box `OtpInput`; no 30s resend countdown timer; `Colors.white70` / `Colors.white` hardcoded; no password visibility toggle; no inline field validation; `ForcePasswordChangeScreen` lacks password strength indicator/checklist. |
+| Student Shell | `lib/screens/shell_screen.dart` | `PopupMenuButton` icon in AppBar is subtle for parents; avatar lacks clean `ChildSwitcher` bottom sheet; `NavigationBar` uses mixed icon weights; narrow 320dp overflow risk on long student/class names. |
+| Student Home | `lib/screens/tab_screens.dart` (`HomeTab`) | Raw `GridView.count(crossAxisCount: 4)` overflows at `textScaleFactor` 1.3 or 320dp width; lacks Today's Timetable compact preview, next class indicator, and Upcoming Events preview; notices cards lack category chip and "See all". (Correctly excludes fee amounts—preserved.) |
+| Student Attendance | `lib/screens/tab_screens.dart` (`AttendanceTab`) | Flat chronological list of dates; uses bare `CircularProgressIndicator`; lacks monthly percentage ring, month selector, colored calendar grid (present/absent/late/holiday + legend), and absence-only breakdown. |
+| Student Fees | `lib/screens/tab_screens.dart` (`FeesTab`) | Missing top summary card (Total Due / Paid) and `SkeletonLoader`; lacks dedicated invoice detail sheet/view, payment success/failure confirmation modal with receipt number display, and clear `EmptyState`/`ErrorState` with Retry. |
+| Student Homework | `lib/screens/tab_screens.dart` (`HomeworkTab`) | Bare list with small tonal button; lacks subject color pill, detail view with description/attachment info, loading skeleton, and empty/error states. |
+| Student Detail Screens | `lib/screens/detail_screens.dart` | Every screen (`ResultsScreen`, `TimetableScreen`, `DiaryScreen`, `LeaveScreen`, `TransportScreen`, `LibraryScreen`, `EventsScreen`, `HelpDeskScreen`, `NoticesScreen`) uses bare `CircularProgressIndicator`, raw `Text` empty states, unformatted `\n` concatenated strings, no exam filter chips or progress bars on Results, no Mon-Sat day tabs on Timetable, no date range picker on Leave, and no student Profile/Settings screen (`ThemeMode` Light/Dark/System, app version, logout confirmation). |
+| Teacher Screens | `lib/screens/teacher_screens.dart` | Dashboard only renders notice text—missing assigned class cards (`section`, `subject`, `studentCount`), today's periods, and pending tasks. Attendance tab lacks "Mark all present" shortcut, `P/A/L` toggle chips, sticky bottom Save bar with count, and unsaved-changes confirmation. **Marks entry**, **Leaves**, **Diary** dedicated screens are unmounted (store methods exist). Uses `showDialog` for diary. |

@@ -119,7 +119,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mark Submitted'));
       await tester.pumpAndSettle();
-      expect(find.text('SUBMITTED'), findsOneWidget);
+      expect(find.text('Submitted'), findsOneWidget);
     },
   );
 
