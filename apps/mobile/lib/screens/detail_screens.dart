@@ -1146,14 +1146,29 @@ class ProfileScreen extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xs),
                 Text('Switch between Light, Dark, or follow system setting.', style: context.text.bodySmall),
                 const SizedBox(height: AppSpacing.md),
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode_rounded, size: AppSizes.inlineIcon)),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_rounded, size: AppSizes.inlineIcon)),
-                    ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto_rounded, size: AppSizes.inlineIcon)),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    ChoiceChip(
+                      avatar: const Icon(Icons.light_mode_rounded, size: AppSizes.chipIcon),
+                      label: const Text('Light'),
+                      selected: store.themeMode == ThemeMode.light,
+                      onSelected: (_) => store.setThemeMode(ThemeMode.light),
+                    ),
+                    ChoiceChip(
+                      avatar: const Icon(Icons.dark_mode_rounded, size: AppSizes.chipIcon),
+                      label: const Text('Dark'),
+                      selected: store.themeMode == ThemeMode.dark,
+                      onSelected: (_) => store.setThemeMode(ThemeMode.dark),
+                    ),
+                    ChoiceChip(
+                      avatar: const Icon(Icons.brightness_auto_rounded, size: AppSizes.chipIcon),
+                      label: const Text('System'),
+                      selected: store.themeMode == ThemeMode.system,
+                      onSelected: (_) => store.setThemeMode(ThemeMode.system),
+                    ),
                   ],
-                  selected: {store.themeMode},
-                  onSelectionChanged: (s) => store.setThemeMode(s.first),
                 ),
               ],
             ),

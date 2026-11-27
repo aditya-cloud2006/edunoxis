@@ -564,17 +564,18 @@ class _TeacherAttendanceTabState extends State<_TeacherAttendanceTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Today · ${formatIndianDate(ErpStore.todayIso)}', style: context.text.bodySmall),
-                                const SizedBox(height: AppSpacing.xxs),
-                                Text('Class ${activeCls.name}', style: context.text.titleLarge),
-                              ],
-                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Today · ${formatIndianDate(ErpStore.todayIso)}', style: context.text.bodySmall),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Text('Class ${activeCls.name}', style: context.text.titleLarge),
+                            ],
                           ),
                           if (roster.isNotEmpty)
                             TextButton(
@@ -969,10 +970,11 @@ class _TeacherMarksScreenState extends State<TeacherMarksScreen> {
                     children: [
                       DropdownButtonFormField<TeacherAllocation>(
                         initialValue: _allocation,
+                        isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Class & Subject'),
                         items: [
                           for (final a in allocs)
-                            DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}')),
+                            DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}', overflow: TextOverflow.ellipsis)),
                         ],
                         onChanged: (val) {
                           if (val == null) return;
@@ -987,8 +989,9 @@ class _TeacherMarksScreenState extends State<TeacherMarksScreen> {
                             flex: 2,
                             child: DropdownButtonFormField<String>(
                               initialValue: _exam,
+                              isExpanded: true,
                               decoration: const InputDecoration(labelText: 'Exam Term'),
-                              items: [for (final e in _exams) DropdownMenuItem(value: e, child: Text(e))],
+                              items: [for (final e in _exams) DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis))],
                               onChanged: (val) {
                                 if (val == null) return;
                                 setState(() => _exam = val);
@@ -1214,10 +1217,11 @@ class _TeacherHomeworkTabState extends State<_TeacherHomeworkTab> {
                 if (allocs.isNotEmpty) ...[
                   DropdownButtonFormField<TeacherAllocation>(
                     initialValue: _selectedAllocation ?? allocs.first,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Class & Subject'),
                     items: [
                       for (final a in allocs)
-                        DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}')),
+                        DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}', overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (val) => setState(() => _selectedAllocation = val),
                   ),
@@ -1395,17 +1399,29 @@ class _TeacherMoreTab extends StatelessWidget {
               const SizedBox(height: AppSpacing.xs),
               Text('Match your device or lock light/dark appearance.', style: context.text.bodySmall),
               const SizedBox(height: AppSpacing.md),
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto_outlined)),
-                    ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode_outlined)),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined)),
-                  ],
-                  selected: {store.themeMode},
-                  onSelectionChanged: (s) => store.setThemeMode(s.first),
-                ),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  ChoiceChip(
+                    avatar: const Icon(Icons.brightness_auto_outlined, size: AppSizes.chipIcon),
+                    label: const Text('System'),
+                    selected: store.themeMode == ThemeMode.system,
+                    onSelected: (_) => store.setThemeMode(ThemeMode.system),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.light_mode_outlined, size: AppSizes.chipIcon),
+                    label: const Text('Light'),
+                    selected: store.themeMode == ThemeMode.light,
+                    onSelected: (_) => store.setThemeMode(ThemeMode.light),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.dark_mode_outlined, size: AppSizes.chipIcon),
+                    label: const Text('Dark'),
+                    selected: store.themeMode == ThemeMode.dark,
+                    onSelected: (_) => store.setThemeMode(ThemeMode.dark),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1628,10 +1644,11 @@ class _TeacherDiaryScreenState extends State<TeacherDiaryScreen> {
                   if (allocs.isNotEmpty) ...[
                     DropdownButtonFormField<TeacherAllocation>(
                       initialValue: _allocation ?? allocs.first,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Class & Subject'),
                       items: [
                         for (final a in allocs)
-                          DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}')),
+                          DropdownMenuItem(value: a, child: Text('Class ${a.className} — ${a.subject}', overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (val) => setState(() => _allocation = val),
                     ),

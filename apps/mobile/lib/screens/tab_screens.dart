@@ -89,18 +89,15 @@ class HomeTab extends StatelessWidget {
                   onTap: () => onSwitchTab(3),
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: StatTile(
-                  label: 'Next Class',
-                  value: nextClass,
-                  trend: todayName,
-                  icon: Icons.schedule_rounded,
-                  accentColor: p.info,
-                  onTap: () => _push(context, const TimetableScreen()),
-                ),
-              ),
             ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          AppListTile(
+            icon: Icons.schedule_rounded,
+            iconColor: p.info,
+            title: 'Next Class · $nextClass',
+            subtitle: todayName,
+            onTap: () => _push(context, const TimetableScreen()),
           ),
           const SizedBox(height: AppSpacing.xxl),
           SectionHeader(

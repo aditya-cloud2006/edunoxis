@@ -13,6 +13,7 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final norm = label.trim().toUpperCase();
+    final key = norm.contains(' ') ? norm.split(' ').last : norm;
 
     late final Color fg;
     late final Color bg;
@@ -20,7 +21,7 @@ class StatusChip extends StatelessWidget {
     late final IconData icon;
     late final String display;
 
-    switch (norm) {
+    switch (key) {
       case 'PAID':
       case 'PRESENT':
       case 'P':
@@ -32,7 +33,7 @@ class StatusChip extends StatelessWidget {
         bg = p.successBg;
         border = p.successBorder;
         icon = Icons.check_circle_outline_rounded;
-        display = _titleCase(norm == 'P' ? 'PRESENT' : norm);
+        display = norm.contains(' ') ? label.trim() : _titleCase(key == 'P' ? 'PRESENT' : key);
         break;
       case 'PARTIAL':
       case 'LATE':
@@ -45,7 +46,7 @@ class StatusChip extends StatelessWidget {
         bg = p.warningBg;
         border = p.warningBorder;
         icon = Icons.schedule_rounded;
-        display = _titleCase(norm == 'L' ? 'LATE' : norm);
+        display = norm.contains(' ') ? label.trim() : _titleCase(key == 'L' ? 'LATE' : key);
         break;
       case 'OVERDUE':
       case 'DUE':
@@ -55,10 +56,10 @@ class StatusChip extends StatelessWidget {
         fg = p.danger;
         bg = p.dangerBg;
         border = p.dangerBorder;
-        icon = norm == 'DUE' || norm == 'OVERDUE'
+        icon = key == 'DUE' || key == 'OVERDUE'
             ? Icons.error_outline_rounded
             : Icons.cancel_outlined;
-        display = _titleCase(norm == 'A' ? 'ABSENT' : norm);
+        display = norm.contains(' ') ? label.trim() : _titleCase(key == 'A' ? 'ABSENT' : key);
         break;
       case 'HOLIDAY':
       case 'EXAM':
@@ -70,7 +71,7 @@ class StatusChip extends StatelessWidget {
         bg = p.infoBg;
         border = p.infoBorder;
         icon = Icons.info_outline_rounded;
-        display = _titleCase(norm);
+        display = norm.contains(' ') ? label.trim() : _titleCase(key);
         break;
       default:
         fg = p.textSecondary;
