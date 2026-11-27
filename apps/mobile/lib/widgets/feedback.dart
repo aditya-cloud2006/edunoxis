@@ -260,8 +260,14 @@ class ErrorState extends StatelessWidget {
 class SkeletonLoader extends StatefulWidget {
   final int itemCount;
   final bool showHero;
+  final EdgeInsetsGeometry? padding;
 
-  const SkeletonLoader({super.key, this.itemCount = 4, this.showHero = false});
+  const SkeletonLoader({
+    super.key,
+    this.itemCount = 4,
+    this.showHero = false,
+    this.padding,
+  });
 
   @override
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
@@ -290,7 +296,8 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
       builder: (context, _) {
         final tone = Color.lerp(p.surfaceAlt, p.border, _ctrl.value)!;
         return ListView(
-          padding: AppSpacing.screenPadding(context),
+          shrinkWrap: true,
+          padding: widget.padding ?? AppSpacing.screenPadding(context),
           physics: const NeverScrollableScrollPhysics(),
           children: [
             if (widget.showHero) ...[

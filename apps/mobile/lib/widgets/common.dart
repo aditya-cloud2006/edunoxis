@@ -2,16 +2,10 @@ import 'package:flutter/material.dart';
 import '../state/erp_store.dart';
 import '../theme/tokens.dart';
 import 'feedback.dart';
-import 'surfaces.dart';
 
 export 'surfaces.dart';
 export 'feedback.dart';
 export 'inputs.dart';
-
-/// Backward-compatible alias for earlier references while preserving semantic InfoRow.
-typedef KeyValueRow = InfoRow;
-typedef StatusBadge = StatusChip;
-typedef HeroBanner = HeroSurface;
 
 String formatRupee(int amount) {
   final negative = amount < 0;

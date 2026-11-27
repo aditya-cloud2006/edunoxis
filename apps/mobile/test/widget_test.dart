@@ -200,6 +200,8 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.logout));
       await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
       expect(find.text('Send OTP'), findsOneWidget);
     },
   );

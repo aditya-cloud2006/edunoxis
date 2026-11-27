@@ -3,18 +3,6 @@ import 'tokens.dart';
 
 export 'tokens.dart';
 
-/// Temporary compatibility helper removed once all screens migrate to `context.palette`.
-class ErpColors {
-  final AppPalette _p;
-  const ErpColors._(this._p);
-  static ErpColors of(BuildContext context) => ErpColors._(context.palette);
-  Color get muted => _p.textSecondary;
-  Color get red => _p.brandText;
-  Color get onRed => _p.onBrand;
-  Color get panel => _p.surface;
-  Color get border => _p.border;
-}
-
 ThemeData buildAppTheme(Brightness brightness) {
   final p = brightness == Brightness.dark ? AppPalette.dark : AppPalette.light;
   final textTheme = AppTypography.buildTextTheme(p);
