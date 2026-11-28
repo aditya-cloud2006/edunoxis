@@ -112,7 +112,7 @@ after(async () => {
 // ------------------------------------------------------------------------------------------ schema
 test('schema has the constraints the money/identity logic depends on', async () => {
   const idx = (await prisma.$queryRaw<{ indexname: string }[]>`SELECT indexname::text AS indexname FROM pg_indexes WHERE schemaname='public'`).map((r) => r.indexname);
-  for (const n of ['FeeInvoice_schoolId_studentId_month_key', 'FeePayment_schoolId_receiptNo_key', 'FeePayment_gatewayPaymentId_key', 'FeeOrder_gatewayOrderId_key', 'User_googleId_key', 'AttendanceRecord_schoolId_studentId_date_key']) {
+  for (const n of ['FeeInvoice_schoolId_studentId_month_key', 'FeePayment_schoolId_receiptNo_key', 'FeePayment_gatewayPaymentId_key', 'FeeOrder_gatewayOrderId_key', 'User_googleId_key', 'AttendanceRecord_schoolId_studentId_date_key', 'AttendanceRecord_schoolId_date_classId_idx']) {
     assert.ok(idx.includes(n), `missing index ${n}`);
   }
 });
@@ -627,4 +627,266 @@ test('files presign validation enforces MIME, size limit and tenant isolation, a
   assert.equal(m.status, 200);
   const txt = await m.text();
   assert.ok(txt.includes('edunoxis_http_requests_total'));
+});
+
+test('school attendance overview: SQL totals, MARKED/PARTIAL/NOT_MARKED, absentees, class drill-down, trend, month, CSV, RBAC, and tenant isolation', async () => {
+  const pA = await login(codeA, 'principal');
+  const clerkA = await login(codeA, 'office');
+  const accA = await login(codeA, 'accounts');
+  const tA = await login(codeA, 't.one', PW, 'teacher');
+  const sOtp = await api('POST', '/api/v1/public/auth/login/student', { schoolCode: codeA, phone: '9827000001', otp: '1234' });
+  assert.equal(sOtp.status, 200);
+  const stuTok = sOtp.body.token as string;
+
+  // Add a MARKED class (6-B) and a NOT_MARKED class (7-A) alongside PARTIAL 5-A
+  const cls2Res = await api('POST', '/api/v1/school/classes', { name: '6-B', classTeacherId: F.A.teacher.id }, pA);
+  assert.equal(cls2Res.status, 201);
+  const cls2Id = cls2Res.body.classSection.id as string;
+  const stExtraRes = await api('POST', '/api/v1/school/students', { name: 'Marked 6B', classId: cls2Id, guardianName: 'Parent 6B', guardianPhone: '9827000088' }, pA);
+  assert.equal(stExtraRes.status, 201);
+  const stExtraId = stExtraRes.body.student.id as string;
+
+  const cls3Res = await api('POST', '/api/v1/school/classes', { name: '7-A', classTeacherId: F.A.teacher.id }, pA);
+  assert.equal(cls3Res.status, 201);
+  const cls3Id = cls3Res.body.classSection.id as string;
+  assert.equal((await api('POST', '/api/v1/school/students', { name: 'Unmarked 7A', classId: cls3Id, guardianName: 'Parent 7A', guardianPhone: '9827000089' }, pA)).status, 201);
+
+  const testDate = '2026-02-10';
+  // Partial mark on 5-A (F.a1 PRESENT, F.a2 ABSENT -> leaves remaining 5-A students unmarked)
+  assert.equal((await api('PUT', `/api/v1/teacher/classes/${F.A.cls.id}/attendance`, {
+    date: testDate,
+    marks: { [F.a1.id]: 'PRESENT', [F.a2.id]: 'ABSENT' },
+  }, tA)).status, 200);
+  // Complete mark on 6-B (all 1 student PRESENT)
+  assert.equal((await api('PUT', '/api/v1/school/attendance', {
+    classId: cls2Id,
+    date: testDate,
+    marks: { [stExtraId]: 'PRESENT' },
+  }, pA)).status, 200);
+
+  const ovFull = await api('GET', `/api/v1/school/attendance/overview?date=${testDate}`, undefined, pA);
+  assert.equal(ovFull.status, 200);
+  const row5A = ovFull.body.classes.find((c: any) => c.classId === F.A.cls.id);
+  const row6B = ovFull.body.classes.find((c: any) => c.classId === cls2Id);
+  const row7A = ovFull.body.classes.find((c: any) => c.classId === cls3Id);
+  assert.equal(row5A.markedStatus, 'PARTIAL');
+  assert.equal(row5A.present, 1);
+  assert.equal(row5A.absent, 1);
+  assert.equal(row5A.notMarkedStudents, row5A.studentCount - 2);
+  assert.equal(row6B.markedStatus, 'MARKED');
+  assert.equal(row6B.percent, 100);
+  assert.equal(row7A.markedStatus, 'NOT_MARKED');
+  assert.equal(row7A.notMarkedStudents, 1);
+
+  assert.equal(ovFull.body.summary.present, 2);
+  assert.equal(ovFull.body.summary.absent, 1);
+  assert.equal(ovFull.body.summary.attendancePercent, 67);
+  assert.equal(ovFull.body.summary.classesMarked, 1);
+  assert.equal(ovFull.body.summary.classesPartial, 1);
+  assert.equal(ovFull.body.summary.classesNotMarked, 1);
+  assert.equal(ovFull.body.summary.classesPending, 2);
+
+  // Sum of class rows must equal school summary
+  const sumPresent = ovFull.body.classes.reduce((s: number, c: any) => s + c.present, 0);
+  const sumAbsent = ovFull.body.classes.reduce((s: number, c: any) => s + c.absent, 0);
+  const sumStudents = ovFull.body.classes.reduce((s: number, c: any) => s + c.studentCount, 0);
+  assert.equal(sumPresent, ovFull.body.summary.present);
+  assert.equal(sumAbsent, ovFull.body.summary.absent);
+  assert.equal(sumStudents, ovFull.body.summary.totalStudents);
+
+  // Absentees paginated & limit clamped
+  const abs = await api('GET', `/api/v1/school/attendance/absentees?date=${testDate}&limit=999`, undefined, pA);
+  assert.equal(abs.status, 200);
+  assert.equal(abs.body.pagination.limit, 200);
+  assert.equal(abs.body.absentees.length, 1);
+  assert.equal(abs.body.absentees[0].studentId, F.a2.id);
+  assert.equal(abs.body.absentees[0].guardianPhone, '9827000001');
+
+  // Class detail drill-down sorts ABSENT first
+  const clsDetail = await api('GET', `/api/v1/school/attendance/class/${F.A.cls.id}?date=${testDate}`, undefined, pA);
+  assert.equal(clsDetail.status, 200);
+  assert.equal(clsDetail.body.classSummary.markedStatus, 'PARTIAL');
+  assert.equal(clsDetail.body.students[0].status, 'ABSENT');
+  assert.equal(clsDetail.body.students.length, row5A.studentCount);
+
+  // Trend & month endpoints
+  const trend = await api('GET', `/api/v1/school/attendance/trend?from=2026-02-09&to=${testDate}`, undefined, pA);
+  assert.equal(trend.status, 200);
+  assert.equal(trend.body.days.length, 2);
+  assert.equal(trend.body.days[1].attendancePercent, 67);
+
+  const month = await api('GET', '/api/v1/school/attendance/month?month=2026-02', undefined, pA);
+  assert.equal(month.status, 200);
+  assert.equal(month.body.cells[F.A.cls.id][testDate].percent, 50);
+
+  // Future dates and >31 day ranges rejected
+  assert.equal((await api('GET', '/api/v1/school/attendance/overview?date=2999-01-01', undefined, pA)).status, 400);
+  assert.equal((await api('GET', '/api/v1/school/attendance/trend?from=2026-01-01&to=2026-02-20', undefined, pA)).status, 400);
+
+  // CSV matches JSON totals
+  const csvRes = await realFetch(`${base}/api/v1/school/attendance/overview.csv?date=${testDate}`, {
+    headers: { authorization: `Bearer ${pA}` },
+  });
+  assert.equal(csvRes.status, 200);
+  assert.ok((csvRes.headers.get('content-type') || '').includes('text/csv'));
+  const csvText = await csvRes.text();
+  assert.ok(csvText.includes('"5-A"'));
+  assert.ok(csvText.includes('"6-B"'));
+  assert.ok(csvText.includes('"Marked"'));
+  assert.ok(csvText.includes('"Not marked yet"'));
+
+  // Tenant isolation (School A cannot inspect School B's classId)
+  assert.equal((await api('GET', `/api/v1/school/attendance/class/${F.B.cls.id}?date=${testDate}`, undefined, pA)).status, 404);
+  assert.equal((await api('GET', `/api/v1/school/attendance/absentees?date=${testDate}&classId=${F.B.cls.id}`, undefined, pA)).status, 404);
+
+  // RBAC: CLERK allowed, TEACHER / ACCOUNTANT / STUDENT_PARENT rejected
+  assert.equal((await api('GET', `/api/v1/school/attendance/overview?date=${testDate}`, undefined, clerkA)).status, 200);
+  assert.equal((await api('GET', `/api/v1/school/attendance/overview?date=${testDate}`, undefined, tA)).status, 403);
+  assert.equal((await api('GET', `/api/v1/school/attendance/overview?date=${testDate}`, undefined, accA)).status, 403);
+  assert.equal((await api('GET', `/api/v1/school/attendance/overview?date=${testDate}`, undefined, stuTok)).status, 403);
+});
+
+test('institution branding: login+/me payloads, landing portal, public lookup, terminology, presign rules, RBAC & tenant isolation', async () => {
+  const superTok = (await api('POST', '/api/v1/public/auth/login/super', { username: `owner${run}`, password: PW })).body.token;
+  assert.ok(superTok);
+
+  // Super Admin creates a COLLEGE tenant with custom branding & color
+  const collegeRes = await api(
+    'POST',
+    '/api/v1/super/schools',
+    {
+      name: `Nalanda College ${run}`,
+      displayName: 'Nalanda Engineering College',
+      shortName: 'NEC',
+      tagline: 'Innovate & Lead',
+      institutionType: 'COLLEGE',
+      brandColor: '#1d4ed8',
+      logoUrl: 'https://cdn.example.test/nec-crest.png',
+      city: 'Bengaluru',
+      planName: 'Standard',
+      status: 'ACTIVE',
+    },
+    superTok
+  );
+  assert.equal(collegeRes.status, 201, JSON.stringify(collegeRes.body));
+  const collegeCode = collegeRes.body.school.code as string;
+  const collegeId = collegeRes.body.school.id as string;
+
+  // Super Admin validation rejects low-contrast yellow and SVG logos
+  assert.equal(
+    (await api('PATCH', `/api/v1/super/schools/${collegeId}`, { brandColor: '#facc15' }, superTok)).status,
+    400
+  );
+  assert.equal(
+    (await api('PATCH', `/api/v1/super/schools/${collegeId}`, { logoUrl: 'https://evil.test/logo.svg' }, superTok)).status,
+    400
+  );
+
+  // Public branding lookup exposes ONLY public fields + COLLEGE labels, 404 for unknown
+  assert.equal((await api('GET', '/api/v1/public/school-branding/UNKNOWN999')).status, 404);
+  const pubRes = await api('GET', `/api/v1/public/school-branding/${collegeCode}`);
+  assert.equal(pubRes.status, 200);
+  assert.equal(pubRes.body.branding.displayName, 'Nalanda Engineering College');
+  assert.equal(pubRes.body.branding.shortName, 'NEC');
+  assert.equal(pubRes.body.branding.institutionType, 'COLLEGE');
+  assert.equal(pubRes.body.branding.labels.unit, 'Course');
+  assert.equal(pubRes.body.branding.labels.unitTeacher, 'Faculty Advisor');
+  assert.equal(pubRes.body.branding.planId, undefined);
+  assert.equal(pubRes.body.branding.id, undefined);
+
+  // Login + /auth/me include branding + landing for every role (SCHOOL vs COLLEGE)
+  const instLogin = await api('POST', '/api/v1/public/auth/login/institution', { schoolCode: codeA, username: 'principal', password: PW });
+  assert.equal(instLogin.status, 200);
+  assert.equal(instLogin.body.landing.portal, 'school-admin');
+  assert.equal(instLogin.body.school.labels.unit, 'Class');
+  assert.equal(instLogin.body.school.labels.unitTeacher, 'Class Teacher');
+
+  const tLogin = await api('POST', '/api/v1/public/auth/login/teacher', { schoolCode: codeA, username: 't.one', password: PW });
+  assert.equal(tLogin.status, 200);
+  assert.equal(tLogin.body.landing.portal, 'teacher');
+  assert.equal(tLogin.body.school.code, codeA);
+
+  const meRes = await api('GET', '/api/v1/public/auth/me', undefined, instLogin.body.token);
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.body.user.school.displayName, `School A`);
+  assert.equal(meRes.body.user.school.labels.unit, 'Class');
+
+  const stuLogin = await api('POST', '/api/v1/public/auth/login/student', { schoolCode: codeA, phone: '9827000001', otp: '1234' });
+  assert.equal(stuLogin.status, 200);
+  assert.equal(stuLogin.body.landing.portal, 'student');
+  assert.equal(stuLogin.body.school.code, codeA);
+
+  // Principal can edit School A branding; non-principals get 403; School B cannot touch School A
+  const accA = await login(codeA, 'accounts');
+  const tA = tLogin.body.token;
+  assert.equal((await api('PATCH', '/api/v1/school/branding', { displayName: 'Hacked' }, accA)).status, 403);
+  assert.equal((await api('PATCH', '/api/v1/school/branding', { displayName: 'Hacked' }, tA)).status, 403);
+
+  // Invalid color / HTML markup / SVG logo rejected
+  assert.equal((await api('PATCH', '/api/v1/school/branding', { displayName: '<script>alert(1)</script>' }, instLogin.body.token)).status, 400);
+  assert.equal((await api('PATCH', '/api/v1/school/branding', { brandColor: '#ffffff' }, instLogin.body.token)).status, 400);
+  assert.equal((await api('PATCH', '/api/v1/school/branding', { logoUrl: 'https://cdn.example.test/x.svg' }, instLogin.body.token)).status, 400);
+
+  // Valid Principal update invalidates public Redis cache immediately
+  const editRes = await api(
+    'PATCH',
+    '/api/v1/school/branding',
+    {
+      displayName: 'Sunrise Public School',
+      shortName: 'SPS',
+      tagline: 'Learn With Joy',
+      brandColor: '#047857',
+      logoUrl: 'https://cdn.example.test/sps.png',
+    },
+    instLogin.body.token
+  );
+  assert.equal(editRes.status, 200);
+  assert.equal(editRes.body.school.displayName, 'Sunrise Public School');
+  assert.equal(editRes.body.school.brandColor, '#047857');
+
+  const freshPublic = await api('GET', `/api/v1/public/school-branding/${codeA}`);
+  assert.equal(freshPublic.status, 200);
+  assert.equal(freshPublic.body.branding.displayName, 'Sunrise Public School');
+  assert.equal(freshPublic.body.branding.shortName, 'SPS');
+  assert.equal(freshPublic.body.branding.brandColor, '#047857');
+
+  // BRANDING file presign rules: rejects SVG, rejects >1MB, rejects non-principal
+  const badSvg = await api('POST', '/api/v1/files/presign-upload', { fileName: 'logo.svg', mimeType: 'image/png', sizeBytes: 1200, category: 'BRANDING' }, instLogin.body.token);
+  assert.equal(badSvg.status, 400);
+  const badSize = await api('POST', '/api/v1/files/presign-upload', { fileName: 'logo.png', mimeType: 'image/png', sizeBytes: 1_500_000, category: 'BRANDING' }, instLogin.body.token);
+  assert.equal(badSize.status, 400);
+  const badRole = await api('POST', '/api/v1/files/presign-upload', { fileName: 'logo.png', mimeType: 'image/png', sizeBytes: 5000, category: 'BRANDING' }, tA);
+  assert.equal(badRole.status, 403);
+  const okBrandPresign = await api('POST', '/api/v1/files/presign-upload', { fileName: 'crest.png', mimeType: 'image/png', sizeBytes: 8000, category: 'BRANDING' }, instLogin.body.token);
+  assert.equal(okBrandPresign.status, 201);
+  assert.ok(okBrandPresign.body.file.objectKey.includes(`schools/${F.A.school.id}/branding/`));
+
+  // Tenant isolation: School B principal reads School B branding, never School A's updated name
+  const pB = await login(codeB, 'principal');
+  const meB = await api('GET', '/api/v1/public/auth/me', undefined, pB);
+  assert.equal(meB.status, 200);
+  assert.notEqual(meB.body.user.school.displayName, 'Sunrise Public School');
+  assert.equal(meB.body.user.school.code, codeB);
+
+  // Suspended school public lookup returns 404
+  await api('POST', `/api/v1/super/schools/${collegeId}/toggle-status`, {}, superTok);
+  assert.equal((await api('GET', `/api/v1/public/school-branding/${collegeCode}`)).status, 404);
+
+  // Rate limit check on public branding lookup (60/5min) -> 61st request gets 429
+  let hit429 = false;
+  for (let i = 0; i < 65; i++) {
+    const r = await api('GET', `/api/v1/public/school-branding/${codeA}`);
+    if (r.status === 429) {
+      hit429 = true;
+      break;
+    }
+  }
+  assert.equal(hit429, true);
+  // Clean up test rate-limit key + test college
+  const redis = getRedis();
+  if (redis) {
+    const keys = await redis.keys('cap:brand:*');
+    if (keys.length) await redis.del(...keys);
+  }
+  await prisma.school.delete({ where: { id: collegeId } }).catch(() => {});
 });

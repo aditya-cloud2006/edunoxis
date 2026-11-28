@@ -1125,13 +1125,38 @@ class ProfileScreen extends StatelessWidget {
                   Text('Student & Guardian Info', style: context.text.titleMedium),
                   const SizedBox(height: AppSpacing.sm),
                   InfoRow(label: 'Admission No', value: st.admNo, icon: Icons.badge_outlined),
-                  InfoRow(label: 'Class Teacher', value: st.classTeacherName, icon: Icons.person_outline_rounded),
+                  InfoRow(label: store.labels.unitTeacher, value: st.classTeacherName, icon: Icons.person_outline_rounded),
                   InfoRow(label: 'Guardian Name', value: st.guardianName, icon: Icons.family_restroom_rounded),
                   InfoRow(
                     label: 'Guardian Phone',
                     value: st.guardianPhone,
                     showDivider: false,
                     icon: Icons.phone_outlined,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          if (store.schoolBranding != null) ...[
+            AppCard(
+              child: Row(
+                children: [
+                  SchoolBrandAvatar(branding: store.schoolBranding, size: AppSizes.avatarMd),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(store.schoolBranding!.displayName, style: context.text.titleSmall),
+                        if (store.schoolBranding!.tagline?.isNotEmpty == true)
+                          Text(store.schoolBranding!.tagline!, style: context.text.bodySmall),
+                        Text(
+                          '${store.schoolBranding!.shortName} · ${store.schoolBranding!.code}',
+                          style: context.text.labelSmall,
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -1199,6 +1224,8 @@ class ProfileScreen extends StatelessWidget {
               }
             },
           ),
+          const SizedBox(height: AppSpacing.lg),
+          const PoweredByEdunoxis(),
         ],
       ),
     );

@@ -1,3 +1,171 @@
+import 'dart:math' as math;
+
+class BrandLabels {
+  final String unit;
+  final String unitPlural;
+  final String section;
+  final String unitSection;
+  final String unitTeacher;
+  final String learner;
+  final String guardian;
+
+  const BrandLabels({
+    this.unit = 'Class',
+    this.unitPlural = 'Classes',
+    this.section = 'Section',
+    this.unitSection = 'Class & Section',
+    this.unitTeacher = 'Class Teacher',
+    this.learner = 'Student',
+    this.guardian = 'Guardian',
+  });
+
+  static const defaults = BrandLabels();
+
+  factory BrandLabels.forType(String? type) {
+    if (type == 'COLLEGE') {
+      return const BrandLabels(
+        unit: 'Course',
+        unitPlural: 'Courses',
+        section: 'Semester',
+        unitSection: 'Course & Semester',
+        unitTeacher: 'Faculty Advisor',
+        learner: 'Student',
+        guardian: 'Guardian',
+      );
+    }
+    if (type == 'COACHING') {
+      return const BrandLabels(
+        unit: 'Batch',
+        unitPlural: 'Batches',
+        section: 'Batch',
+        unitSection: 'Course & Batch',
+        unitTeacher: 'Batch Mentor',
+        learner: 'Student',
+        guardian: 'Guardian',
+      );
+    }
+    return defaults;
+  }
+
+  factory BrandLabels.fromJson(Map<String, dynamic>? j, {String? institutionType}) {
+    if (j == null) return BrandLabels.forType(institutionType);
+    final fb = BrandLabels.forType(institutionType);
+    return BrandLabels(
+      unit: j['unit']?.toString() ?? fb.unit,
+      unitPlural: j['unitPlural']?.toString() ?? fb.unitPlural,
+      section: j['section']?.toString() ?? fb.section,
+      unitSection: j['unitSection']?.toString() ?? fb.unitSection,
+      unitTeacher: j['unitTeacher']?.toString() ?? fb.unitTeacher,
+      learner: j['learner']?.toString() ?? fb.learner,
+      guardian: j['guardian']?.toString() ?? fb.guardian,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'unit': unit,
+        'unitPlural': unitPlural,
+        'section': section,
+        'unitSection': unitSection,
+        'unitTeacher': unitTeacher,
+        'learner': learner,
+        'guardian': guardian,
+      };
+}
+
+class SchoolBranding {
+  final String id;
+  final String code;
+  final String name;
+  final String displayName;
+  final String shortName;
+  final String? tagline;
+  final String? logoUrl;
+  final String institutionType;
+  final String? brandColor;
+  final BrandLabels labels;
+
+  const SchoolBranding({
+    this.id = '',
+    required this.code,
+    required this.name,
+    required this.displayName,
+    required this.shortName,
+    this.tagline,
+    this.logoUrl,
+    this.institutionType = 'SCHOOL',
+    this.brandColor,
+    this.labels = BrandLabels.defaults,
+  });
+
+  String get initials {
+    if (shortName.trim().isNotEmpty) {
+      return shortName.trim().toUpperCase().substring(0, shortName.trim().length.clamp(0, 3));
+    }
+    final words = displayName.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.length >= 2) {
+      return words.take(3).map((w) => w[0].toUpperCase()).join();
+    }
+    final clean = (displayName.isNotEmpty ? displayName : code).trim();
+    return clean.substring(0, clean.length.clamp(0, 2)).toUpperCase();
+  }
+
+  static int? parseAccessibleColorValue(String? hex) {
+    if (hex == null) return null;
+    final clean = hex.trim();
+    if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(clean)) return null;
+    final rgb = int.parse(clean.substring(1), radix: 16);
+    final r = ((rgb >> 16) & 0xff) / 255.0;
+    final g = ((rgb >> 8) & 0xff) / 255.0;
+    final b = (rgb & 0xff) / 255.0;
+    double lin(double s) => s <= 0.03928 ? s / 12.92 : math.pow((s + 0.055) / 1.055, 2.4).toDouble();
+    final lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    final contrastVsWhite = 1.05 / (lum + 0.05);
+    if (contrastVsWhite < 4.5) return null;
+    return 0xFF000000 | rgb;
+  }
+
+  factory SchoolBranding.fromJson(Map<String, dynamic> j) {
+    final name = j['name']?.toString() ?? j['displayName']?.toString() ?? 'Institution';
+    final display = (j['displayName']?.toString().trim().isNotEmpty ?? false) ? j['displayName'].toString().trim() : name;
+    final code = j['code']?.toString() ?? '';
+    final shortRaw = j['shortName']?.toString().trim() ?? '';
+    final shortName = shortRaw.isNotEmpty
+        ? shortRaw
+        : (display.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length >= 2
+            ? display.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).take(3).map((w) => w[0].toUpperCase()).join()
+            : (code.isNotEmpty ? code : 'ED'));
+    final instType = j['institutionType']?.toString() ?? 'SCHOOL';
+    return SchoolBranding(
+      id: j['id']?.toString() ?? '',
+      code: code,
+      name: name,
+      displayName: display,
+      shortName: shortName,
+      tagline: j['tagline']?.toString().trim().isNotEmpty == true ? j['tagline'].toString().trim() : null,
+      logoUrl: j['logoUrl']?.toString().trim().isNotEmpty == true ? j['logoUrl'].toString().trim() : null,
+      institutionType: instType,
+      brandColor: parseAccessibleColorValue(j['brandColor']?.toString()) != null ? j['brandColor']?.toString() : null,
+      labels: BrandLabels.fromJson(
+        j['labels'] is Map<String, dynamic> ? j['labels'] as Map<String, dynamic> : null,
+        institutionType: instType,
+      ),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'code': code,
+        'name': name,
+        'displayName': displayName,
+        'shortName': shortName,
+        'tagline': tagline,
+        'logoUrl': logoUrl,
+        'institutionType': institutionType,
+        'brandColor': brandColor,
+        'labels': labels.toJson(),
+      };
+}
+
 class SiblingSummary {
   final String id;
   final String name;

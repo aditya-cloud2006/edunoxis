@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { prisma, prismaRead } from '../lib/prisma.js';
 import { AppError, asyncHandler } from '../lib/errors.js';
-import { blockIfPasswordChangeRequired, invalidateUserAuthCache, requireAuth, requireRole, requireTenant } from '../middleware/auth.js';
+import { blockIfPasswordChangeRequired, invalidateSchoolAuthCache, invalidateUserAuthCache, requireAuth, requireRole, requireTenant } from '../middleware/auth.js';
 import { buildPageMeta, cacheGet, cacheSet, parsePagination } from '../lib/cache.js';
 import { assertStaffInTenant, assertStudentsInTenant, parseStrictBody } from '../lib/validation.js';
 import { recordAudit } from '../lib/audit.js';
@@ -13,8 +13,26 @@ import { recordPayment } from '../lib/fees.js';
 import { generatePassword, hashPassword, normalizePhone } from '../lib/security.js';
 import { isRealIsoDate, todayIST } from '../lib/dates.js';
 import { revokeSessions, STAFF_ROLES } from '../lib/session.js';
+import {
+  contrastRatioWithWhite,
+  hasNoHtmlMarkup,
+  invalidateSchoolBrandingCache,
+  isSafeHttpsImageUrl,
+  isValidHexColor,
+  resolveSchoolBranding,
+} from '../lib/branding.js';
+import {
+  getApprovedLeaveNotesMap,
+  getSchoolAttendanceMonth,
+  getSchoolAttendanceOverview,
+  getSchoolAttendanceTrend,
+  parseDateRange,
+  parseValidatedDate,
+} from '../lib/attendance.js';
 
 export const schoolRouter = Router();
+
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
 schoolRouter.use(requireAuth, blockIfPasswordChangeRequired, requireTenant, requireRole(...STAFF_ROLES));
 
@@ -78,9 +96,22 @@ schoolRouter.get(
   asyncHandler(async (req, res) => {
     const school = await prisma.school.findUniqueOrThrow({
       where: { id: req.tenantId! },
-      select: { id: true, code: true, name: true, city: true, status: true, expiryDate: true, academicYear: true, plan: { select: { name: true, studentLimit: true } } },
+      select: {
+        id: true, code: true, name: true, displayName: true, shortName: true, tagline: true,
+        logoFileId: true, logoUrl: true, institutionType: true, brandColor: true,
+        city: true, status: true, expiryDate: true, academicYear: true,
+        plan: { select: { name: true, studentLimit: true } },
+      },
     });
-    res.json({ school });
+    const branding = await resolveSchoolBranding(school);
+    res.json({
+      school: {
+        ...branding,
+        expiryDate: school.expiryDate,
+        academicYear: school.academicYear,
+        plan: school.plan,
+      },
+    });
   })
 );
 
@@ -89,9 +120,99 @@ schoolRouter.patch(
   can.principalOnly,
   asyncHandler(async (req, res) => {
     const b = parseStrictBody(z.object({ academicYear: z.string().regex(/^\d{4}-\d{2}$/), name: z.string().trim().min(2).max(160).optional(), city: z.string().trim().min(2).max(100).optional() }).partial(), req.body);
-    const school = await prisma.school.update({ where: { id: req.tenantId! }, data: b, select: { id: true, name: true, city: true, academicYear: true } });
+    const school = await prisma.school.update({
+      where: { id: req.tenantId! },
+      data: b,
+      select: { id: true, code: true, name: true, city: true, academicYear: true },
+    });
+    await invalidateSchoolBrandingCache(school.id, school.code);
     await audit(req, 'UPDATE_SETTINGS', 'School', school.id, b);
     res.json({ school });
+  })
+);
+
+const updateBrandingSchema = z.object({
+  displayName: z.string().trim().min(2).max(120).refine(hasNoHtmlMarkup, 'HTML characters are not allowed').optional(),
+  shortName: z.string().trim().min(1).max(16).refine(hasNoHtmlMarkup, 'HTML characters are not allowed').optional(),
+  tagline: z.string().trim().max(160).refine(hasNoHtmlMarkup, 'HTML characters are not allowed').nullable().optional(),
+  brandColor: z.string().trim().max(16).nullable().optional(),
+  logoUrl: z.string().trim().max(500).nullable().optional(),
+  logoFileId: z.string().trim().max(40).nullable().optional(),
+});
+
+schoolRouter.patch(
+  '/branding',
+  can.principalOnly,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const body = parseStrictBody(updateBrandingSchema, req.body);
+    const data: Prisma.SchoolUpdateInput = {};
+
+    if (body.displayName !== undefined) data.displayName = body.displayName;
+    if (body.shortName !== undefined) data.shortName = body.shortName.toUpperCase();
+    if (body.tagline !== undefined) data.tagline = body.tagline ? body.tagline : null;
+
+    if (body.brandColor !== undefined) {
+      if (!body.brandColor) {
+        data.brandColor = null;
+      } else {
+        const hex = body.brandColor.toLowerCase();
+        if (!isValidHexColor(hex)) {
+          throw new AppError(400, 'Brand color must be a 6-digit hex code like #B91C1C', 'VALIDATION_ERROR');
+        }
+        if (contrastRatioWithWhite(hex) < 4.5) {
+          throw new AppError(
+            400,
+            'Brand color is too light and fails white-text contrast requirements (>= 4.5:1)',
+            'VALIDATION_ERROR'
+          );
+        }
+        data.brandColor = hex;
+      }
+    }
+
+    if (body.logoFileId !== undefined) {
+      if (!body.logoFileId) {
+        data.logoFileId = null;
+      } else {
+        const file = await prisma.file.findFirst({
+          where: { id: body.logoFileId, schoolId, category: 'BRANDING', status: 'READY' },
+          select: { id: true, mimeType: true, sizeBytes: true },
+        });
+        if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.mimeType) || file.sizeBytes > 1 * 1024 * 1024) {
+          throw new AppError(400, 'Logo file must be a confirmed PNG, JPEG, or WebP upload (max 1 MB) for this institution', 'INVALID_LOGO_FILE');
+        }
+        data.logoFileId = file.id;
+        data.logoUrl = null;
+      }
+    }
+
+    if (body.logoUrl !== undefined) {
+      if (!body.logoUrl) {
+        data.logoUrl = null;
+      } else if (!isSafeHttpsImageUrl(body.logoUrl)) {
+        throw new AppError(400, 'Logo URL must be an https:// image link and cannot be SVG', 'VALIDATION_ERROR');
+      } else {
+        data.logoUrl = body.logoUrl;
+        data.logoFileId = null;
+      }
+    }
+
+    const updated = await prisma.school.update({
+      where: { id: schoolId },
+      data,
+    });
+
+    await invalidateSchoolBrandingCache(updated.id, updated.code);
+    await invalidateSchoolAuthCache(updated.id);
+    await audit(req, 'UPDATE_BRANDING', 'School', updated.id, {
+      displayName: updated.displayName,
+      shortName: updated.shortName,
+      brandColor: updated.brandColor,
+      hasLogo: Boolean(updated.logoFileId || updated.logoUrl),
+    });
+
+    res.json({ school: await resolveSchoolBranding(updated) });
   })
 );
 
@@ -492,6 +613,256 @@ schoolRouter.get(
 
 // ================================================================ Attendance
 schoolRouter.get(
+  '/attendance/overview',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const date = parseValidatedDate(req.query.date, true);
+    res.json(await getSchoolAttendanceOverview(req.tenantId!, date));
+  })
+);
+
+schoolRouter.get(
+  '/attendance/overview.csv',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const date = parseValidatedDate(req.query.date, true);
+    const { classes } = await getSchoolAttendanceOverview(req.tenantId!, date);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="attendance-overview-${date}.csv"`);
+    res.write('Class,Class Teacher,Students,Present,Absent,Late,Leave,Attendance %,Status,Marked By,Marked At\n');
+    for (const c of classes) {
+      const statusLabel = c.markedStatus === 'MARKED' ? 'Marked' : c.markedStatus === 'PARTIAL' ? 'Partial' : 'Not marked yet';
+      res.write(
+        [
+          c.name,
+          c.classTeacher?.name ?? '-',
+          c.studentCount,
+          c.present,
+          c.absent,
+          c.late,
+          c.leave,
+          `${c.percent}%`,
+          statusLabel,
+          c.markedBy ?? '-',
+          c.markedAt ?? '-',
+        ]
+          .map(csvCell)
+          .join(',') + '\n'
+      );
+    }
+    res.end();
+  })
+);
+
+schoolRouter.get(
+  '/attendance/absentees',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const date = parseValidatedDate(req.query.date, true);
+    const classId = typeof req.query.classId === 'string' && req.query.classId.trim() ? req.query.classId.trim() : undefined;
+    if (classId) {
+      const owned = await prismaRead.classSection.findFirst({ where: { id: classId, schoolId }, select: { id: true } });
+      if (!owned) throw new AppError(404, 'Class section not found', 'NOT_FOUND');
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+    const { page, limit, skip } = parsePagination(req.query, 50, 200);
+
+    const where: Prisma.AttendanceRecordWhereInput = {
+      schoolId,
+      date,
+      status: 'ABSENT',
+      ...(classId ? { classId } : {}),
+      ...(q
+        ? {
+            student: {
+              OR: [{ name: { contains: q, mode: 'insensitive' } }, { admNo: { contains: q, mode: 'insensitive' } }],
+            },
+          }
+        : {}),
+    };
+
+    const [total, records] = await Promise.all([
+      prismaRead.attendanceRecord.count({ where }),
+      prismaRead.attendanceRecord.findMany({
+        where,
+        include: {
+          cls: { select: { id: true, name: true } },
+          student: { select: { id: true, admNo: true, name: true, roll: true, guardianName: true, guardianPhone: true } },
+        },
+        orderBy: [{ cls: { name: 'asc' } }, { student: { roll: 'asc' } }, { id: 'asc' }],
+        take: limit,
+        skip,
+      }),
+    ]);
+
+    const notesMap = await getApprovedLeaveNotesMap(
+      schoolId,
+      records.map((r) => r.student.id),
+      date
+    );
+
+    res.json({
+      date,
+      absentees: records.map((r) => ({
+        studentId: r.student.id,
+        admNo: r.student.admNo,
+        name: r.student.name,
+        roll: r.student.roll,
+        classId: r.cls.id,
+        className: r.cls.name,
+        guardianName: r.student.guardianName,
+        guardianPhone: r.student.guardianPhone,
+        status: r.status,
+        note: notesMap.get(r.student.id) ?? null,
+      })),
+      pagination: buildPageMeta(total, page, limit),
+    });
+  })
+);
+
+schoolRouter.get(
+  '/attendance/absentees.csv',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const date = parseValidatedDate(req.query.date, true);
+    const classId = typeof req.query.classId === 'string' && req.query.classId.trim() ? req.query.classId.trim() : undefined;
+    if (classId) {
+      const owned = await prismaRead.classSection.findFirst({ where: { id: classId, schoolId }, select: { id: true } });
+      if (!owned) throw new AppError(404, 'Class section not found', 'NOT_FOUND');
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="absentees-${date}.csv"`);
+    res.write('Class,Roll No,Adm No,Student Name,Guardian Name,Guardian Phone,Status\n');
+    let cursor: string | undefined;
+    for (;;) {
+      const batch = await prismaRead.attendanceRecord.findMany({
+        where: { schoolId, date, status: 'ABSENT', ...(classId ? { classId } : {}) },
+        include: {
+          cls: { select: { name: true } },
+          student: { select: { admNo: true, name: true, roll: true, guardianName: true, guardianPhone: true } },
+        },
+        orderBy: { id: 'asc' },
+        take: 500,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      if (!batch.length) break;
+      res.write(
+        batch
+          .map((r) =>
+            [r.cls.name, r.student.roll, r.student.admNo, r.student.name, r.student.guardianName, r.student.guardianPhone, r.status]
+              .map(csvCell)
+              .join(',')
+          )
+          .join('\n') + '\n'
+      );
+      cursor = batch[batch.length - 1].id;
+    }
+    res.end();
+  })
+);
+
+schoolRouter.get(
+  '/attendance/class/:classId',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const schoolId = req.tenantId!;
+    const classId = String(req.params.classId);
+    const date = parseValidatedDate(req.query.date, true);
+
+    const cls = await prismaRead.classSection.findFirst({
+      where: { id: classId, schoolId },
+      include: { classTeacher: { select: { id: true, name: true } } },
+    });
+    if (!cls) throw new AppError(404, 'Class section not found', 'NOT_FOUND');
+
+    const [students, records] = await Promise.all([
+      prismaRead.student.findMany({
+        where: { schoolId, classId, isActive: true },
+        select: { id: true, admNo: true, name: true, roll: true, guardianName: true, guardianPhone: true },
+        orderBy: [{ roll: 'asc' }, { name: 'asc' }],
+        take: 500,
+      }),
+      prismaRead.attendanceRecord.findMany({
+        where: { schoolId, classId, date },
+        include: { markedBy: { select: { name: true } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 500,
+      }),
+    ]);
+
+    const recMap = new Map(records.map((r) => [r.studentId, r]));
+    const notesMap = await getApprovedLeaveNotesMap(
+      schoolId,
+      students.map((s) => s.id),
+      date
+    );
+
+    let present = 0;
+    let absent = 0;
+    const rows = students.map((s) => {
+      const rec = recMap.get(s.id);
+      const status = rec?.status ?? 'NOT_MARKED';
+      if (status === 'PRESENT') present += 1;
+      else if (status === 'ABSENT') absent += 1;
+      return {
+        studentId: s.id,
+        admNo: s.admNo,
+        name: s.name,
+        roll: s.roll,
+        guardianName: s.guardianName,
+        guardianPhone: s.guardianPhone,
+        status,
+        note: notesMap.get(s.id) ?? null,
+      };
+    });
+
+    const rank: Record<string, number> = { ABSENT: 0, NOT_MARKED: 1, PRESENT: 2 };
+    rows.sort((a, b) => (rank[a.status] - rank[b.status]) || (a.roll - b.roll));
+
+    const markedCount = present + absent;
+    const latestRec = records[0];
+    res.json({
+      date,
+      classSummary: {
+        classId: cls.id,
+        name: cls.name,
+        classTeacher: cls.classTeacher ? { id: cls.classTeacher.id, name: cls.classTeacher.name } : null,
+        studentCount: students.length,
+        present,
+        absent,
+        late: 0,
+        leave: 0,
+        notMarkedStudents: Math.max(0, students.length - markedCount),
+        percent: markedCount > 0 ? Math.round((present / markedCount) * 100) : 0,
+        markedStatus: markedCount === 0 ? 'NOT_MARKED' : markedCount < students.length ? 'PARTIAL' : 'MARKED',
+        markedBy: latestRec?.markedBy?.name ?? null,
+        markedAt: latestRec?.updatedAt ? latestRec.updatedAt.toISOString() : null,
+      },
+      students: rows,
+    });
+  })
+);
+
+schoolRouter.get(
+  '/attendance/trend',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    const { from, to } = parseDateRange(req.query.from, req.query.to, 7, 31);
+    res.json(await getSchoolAttendanceTrend(req.tenantId!, from, to));
+  })
+);
+
+schoolRouter.get(
+  '/attendance/month',
+  can.academics,
+  asyncHandler(async (req, res) => {
+    res.json(await getSchoolAttendanceMonth(req.tenantId!, req.query.month));
+  })
+);
+
+schoolRouter.get(
   '/attendance',
   can.academics,
   asyncHandler(async (req, res) => {
@@ -528,6 +899,7 @@ schoolRouter.put(
         })
       )
     );
+    await audit(req, 'UPDATE_ATTENDANCE', 'ClassSection', cls.id, { date: body.date, count: entries.length });
     res.json({ ok: true, count: entries.length });
   })
 );
@@ -952,7 +1324,6 @@ schoolRouter.post(
 );
 
 // ================================================================ Heavy Reports (read replica + streamed CSV)
-const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
 schoolRouter.get(
   '/reports/fees',

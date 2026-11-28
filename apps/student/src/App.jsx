@@ -3,13 +3,19 @@ import { Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AdminLayout,
+  BrandSplash,
   Card,
   DemoBanner,
   ErrorBoundary,
   Field,
   GoogleSignInButton,
   LoadingState,
+  PreloginBrandHeader,
   ThemeToggle,
+  getSchoolDisplayName,
+  useBrandDocumentTitle,
+  useBrandTheme,
+  useSchoolCodeLookup,
 } from '@school/ui';
 import { PortalAuthProvider, usePortalAuth } from '@school/store';
 import StudentPortal from './StudentPortal.jsx';
@@ -33,6 +39,7 @@ function StudentLogin() {
   const [info, setInfo] = useState('');
   const [error, setError] = useState(authError || '');
   const [loading, setLoading] = useState(false);
+  const preloginBranding = useSchoolCodeLookup(client, schoolCode);
 
   const sendOtp = async (e) => {
     e.preventDefault();
@@ -95,10 +102,11 @@ function StudentLogin() {
         <ThemeToggle />
       </div>
       <Card style={{ maxWidth: 420, width: '100%', textAlign: 'left', padding: 28 }}>
-        <div className="brand" style={{ padding: 0, marginBottom: 14 }}>
-          <div><span className="dot" />Edunoxis Family</div>
-          <small>Student & Parent Portal</small>
-        </div>
+        <PreloginBrandHeader
+          branding={preloginBranding}
+          fallbackTitle="Edunoxis Family"
+          fallbackSub="Student & Parent Portal"
+        />
         <h2 style={{ margin: '0 0 6px' }}>Parent & Student Sign In</h2>
         <p className="muted" style={{ margin: '0 0 18px', fontSize: 13 }}>Verify with your registered guardian mobile number.</p>
 
@@ -142,7 +150,7 @@ function ChildSwitcher() {
   const switchChild = async (studentId) => {
     try {
       const res = await client.post('/api/v1/student/children/switch', { studentId });
-      setAuthenticatedSession({ token: res.token, user: { ...user, student: res.student }, school }, false);
+      setAuthenticatedSession({ token: res.token, user: { ...user, student: res.student }, school: res.school || school }, false);
       clearQueryCache();
     } catch {
       // ignore
@@ -166,7 +174,9 @@ function ChildSwitcher() {
 }
 
 function StudentGate() {
-  const { status, user, school, logout } = usePortalAuth();
+  const { status, user, school, token, logout } = usePortalAuth();
+  useBrandTheme(status === 'authenticated' ? school?.brandColor : null);
+  useBrandDocumentTitle(status === 'authenticated' ? school : null, 'Student & Parent Portal');
 
   if (status === 'checking') {
     return <div className="landing"><LoadingState label="Restoring family session…" rows={3} /></div>;
@@ -185,25 +195,28 @@ function StudentGate() {
   }
 
   return (
-    <Routes>
-      <Route
-        path="/*"
-        element={
-          <AdminLayout
-            brand={school?.name || 'Edunoxis'}
-            sub={user?.student?.name ? `${user.student.name} · ${user.student.cls?.name || ''}` : 'Student & Parent'}
-            nav={NAV}
-            base=""
-            user={user.name?.slice(0, 2).toUpperCase() || 'ST'}
-            onLogout={logout}
-            backTo=""
-            footerAction={<ChildSwitcher />}
-          />
-        }
-      >
-        <Route path="*" element={<StudentPortal />} />
-      </Route>
-    </Routes>
+    <BrandSplash school={school} portalKey="student" token={token}>
+      <Routes>
+        <Route
+          path="/*"
+          element={
+            <AdminLayout
+              brand={getSchoolDisplayName(school, 'Edunoxis')}
+              sub={user?.student?.name ? `${user.student.name} · ${user.student.cls?.name || ''}` : 'Student & Parent'}
+              school={school}
+              nav={NAV}
+              base=""
+              user={user.name?.slice(0, 2).toUpperCase() || 'ST'}
+              onLogout={logout}
+              backTo=""
+              footerAction={<ChildSwitcher />}
+            />
+          }
+        >
+          <Route path="*" element={<StudentPortal />} />
+        </Route>
+      </Routes>
+    </BrandSplash>
   );
 }
 

@@ -11,6 +11,7 @@ import { createGatewayOrder, requireGateway, verifyCheckoutSignature } from '../
 import { env } from '../config/env.js';
 import { normalizePhone } from '../lib/security.js';
 import { recordAudit } from '../lib/audit.js';
+import { resolveSchoolBranding } from '../lib/branding.js';
 
 export const studentRouter = Router();
 
@@ -35,12 +36,19 @@ studentRouter.get(
   '/children',
   asyncHandler(async (req, res) => {
     const me = await currentStudent(req);
-    const children = await prisma.student.findMany({
-      where: { schoolId: req.tenantId!, guardianPhone: { endsWith: normalizePhone(me.guardianPhone) } },
-      select: { id: true, name: true, admNo: true, roll: true, cls: { select: { name: true } } },
-      take: 12,
+    const [children, schoolRow] = await Promise.all([
+      prisma.student.findMany({
+        where: { schoolId: req.tenantId!, guardianPhone: { endsWith: normalizePhone(me.guardianPhone) } },
+        select: { id: true, name: true, admNo: true, roll: true, cls: { select: { name: true } } },
+        take: 12,
+      }),
+      prisma.school.findUnique({ where: { id: req.tenantId! } }),
+    ]);
+    res.json({
+      children,
+      activeStudentId: me.id,
+      ...(schoolRow ? { school: await resolveSchoolBranding(schoolRow) } : {}),
     });
-    res.json({ children, activeStudentId: me.id });
   })
 );
 
@@ -50,10 +58,13 @@ studentRouter.post(
     const schoolId = req.tenantId!;
     const { studentId } = parseStrictBody(z.object({ studentId: z.string().min(1).max(40) }), req.body);
     const me = await currentStudent(req);
-    const sibling = await prisma.student.findFirst({
-      where: { id: studentId, schoolId, guardianPhone: { endsWith: normalizePhone(me.guardianPhone) } },
-      include: { portalUser: true, cls: { select: { name: true } } },
-    });
+    const [sibling, schoolRow] = await Promise.all([
+      prisma.student.findFirst({
+        where: { id: studentId, schoolId, guardianPhone: { endsWith: normalizePhone(me.guardianPhone) } },
+        include: { portalUser: true, cls: { select: { name: true } } },
+      }),
+      prisma.school.findUnique({ where: { id: schoolId } }),
+    ]);
     // Only children registered under the SAME guardian phone in the SAME school are reachable.
     if (!sibling) throw new AppError(403, 'This child is not linked to your account', 'FORBIDDEN');
     const user =
@@ -62,7 +73,11 @@ studentRouter.post(
         data: { schoolId, role: 'STUDENT_PARENT', name: sibling.guardianName, username: `parent.${sibling.admNo.toLowerCase()}`, phone: sibling.guardianPhone, passwordHash: '', studentId: sibling.id },
       }));
     if (user.status === 'DISABLED') throw new AppError(403, 'Account is disabled', 'ACCOUNT_DISABLED');
-    res.json({ token: issueTokenFor(user), student: { id: sibling.id, name: sibling.name, admNo: sibling.admNo, cls: sibling.cls.name, roll: sibling.roll } });
+    res.json({
+      token: issueTokenFor(user),
+      student: { id: sibling.id, name: sibling.name, admNo: sibling.admNo, cls: sibling.cls.name, roll: sibling.roll },
+      ...(schoolRow ? { school: await resolveSchoolBranding(schoolRow) } : {}),
+    });
   })
 );
 

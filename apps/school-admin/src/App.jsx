@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   AdminLayout,
+  BrandSplash,
   Card,
   ChangePasswordCard,
   DemoBanner,
@@ -9,7 +10,13 @@ import {
   Field,
   GoogleSignInButton,
   LoadingState,
+  PreloginBrandHeader,
   ThemeToggle,
+  getSchoolDisplayName,
+  getSchoolLabels,
+  useBrandDocumentTitle,
+  useBrandTheme,
+  useSchoolCodeLookup,
 } from '@school/ui';
 import { PortalAuthProvider, usePortalAuth } from '@school/store';
 import { Attendance, Classes, Dashboard, Fees, Staff, Students } from './SchoolCorePages.jsx';
@@ -17,12 +24,13 @@ import { HelpDesk, Homework, Leaves, Library, Notices, Reports, Results, Setting
 
 const STAFF_ROLES = new Set(['PRINCIPAL', 'ACCOUNTANT', 'CLERK', 'LIBRARIAN']);
 
-function navForRole(role) {
+function navForRole(role, labels) {
+  const unitPlural = labels?.unitPlural || 'Classes';
   const items = [{ to: '', label: 'Dashboard', icon: '📊' }];
   items.push({ to: 'students', label: 'Students', icon: '🎓' });
   if (role === 'PRINCIPAL') items.push({ to: 'staff', label: 'Staff & Logins', icon: '👥' });
   if (role === 'PRINCIPAL' || role === 'CLERK') {
-    items.push({ to: 'classes', label: 'Classes & Timetable', icon: '🏫' });
+    items.push({ to: 'classes', label: `${unitPlural} & Timetable`, icon: '🏫' });
     items.push({ to: 'attendance', label: 'Attendance', icon: '✅' });
     items.push({ to: 'results', label: 'Exam Results', icon: '📝' });
     items.push({ to: 'homework', label: 'Assignments', icon: '📚' });
@@ -53,6 +61,7 @@ function SchoolLogin() {
   const [pendingGoogle, setPendingGoogle] = useState(null);
   const [error, setError] = useState(authError || '');
   const [loading, setLoading] = useState(false);
+  const preloginBranding = useSchoolCodeLookup(client, schoolCode);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -99,12 +108,13 @@ function SchoolLogin() {
         <ThemeToggle />
       </div>
       <Card style={{ maxWidth: 430, width: '100%', textAlign: 'left', padding: 28 }}>
-        <div className="brand" style={{ padding: 0, marginBottom: 14 }}>
-          <div><span className="dot" />Edunoxis School Console</div>
-          <small>Principal · Accountant · Office · Librarian</small>
-        </div>
+        <PreloginBrandHeader
+          branding={preloginBranding}
+          fallbackTitle="Edunoxis School Console"
+          fallbackSub="Principal · Accountant · Office · Librarian"
+        />
         <h2 style={{ margin: '0 0 6px' }}>Institution Sign In</h2>
-        <p className="muted" style={{ margin: '0 0 18px', fontSize: 13 }}>Enter your school code and staff credentials.</p>
+        <p className="muted" style={{ margin: '0 0 18px', fontSize: 13 }}>Enter your institution code and staff credentials.</p>
 
         {pendingGoogle ? (
           <div>
@@ -151,7 +161,9 @@ function SchoolLogin() {
 }
 
 function SchoolGate() {
-  const { status, user, school, client, setAuthenticatedSession, logout } = usePortalAuth();
+  const { status, user, school, token, client, setAuthenticatedSession, logout } = usePortalAuth();
+  useBrandTheme(status === 'authenticated' ? school?.brandColor : null);
+  useBrandDocumentTitle(status === 'authenticated' ? school : null, 'Admin Console');
 
   if (status === 'checking') {
     return <div className="landing"><LoadingState label="Restoring institution session…" rows={3} /></div>;
@@ -178,21 +190,25 @@ function SchoolGate() {
     );
   }
 
+  const labels = getSchoolLabels(school);
+
   return (
-    <Routes>
-      <Route
-        element={
-          <AdminLayout
-            brand={school?.name || 'Edunoxis'}
-            sub={`${user.role} · ${school?.code || ''}`}
-            nav={navForRole(user.role)}
-            base=""
-            user={user.name?.slice(0, 2).toUpperCase() || 'SC'}
-            onLogout={logout}
-            backTo=""
-          />
-        }
-      >
+    <BrandSplash school={school} portalKey="school" token={token}>
+      <Routes>
+        <Route
+          element={
+            <AdminLayout
+              brand={getSchoolDisplayName(school, 'Edunoxis')}
+              sub={`${user.name} · ${user.role}`}
+              school={school}
+              nav={navForRole(user.role, labels)}
+              base=""
+              user={user.name?.slice(0, 2).toUpperCase() || 'SC'}
+              onLogout={logout}
+              backTo=""
+            />
+          }
+        >
         <Route index element={<Dashboard />} />
         <Route path="students" element={<Students />} />
         <Route path="staff" element={<Staff />} />
@@ -211,6 +227,7 @@ function SchoolGate() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </BrandSplash>
   );
 }
 

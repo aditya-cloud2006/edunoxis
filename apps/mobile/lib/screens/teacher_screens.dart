@@ -40,7 +40,10 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
         titleSpacing: AppSpacing.lg,
         title: Row(
           children: [
-            Avatar(name: store.userName, size: AppSizes.avatarSm),
+            if (store.schoolBranding != null)
+              SchoolBrandAvatar(branding: store.schoolBranding, size: AppSizes.avatarSm)
+            else
+              Avatar(name: store.userName, size: AppSizes.avatarSm),
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(
@@ -54,7 +57,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    '${store.userName} · Faculty',
+                    '${store.userName} · ${store.labels.unitTeacher}',
                     style: context.text.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -167,7 +170,7 @@ class _TeacherHomeTab extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   '${store.allocations.length} subject${store.allocations.length == 1 ? '' : 's'} assigned · '
-                  '${store.classTeacherClasses.length} class teacher section${store.classTeacherClasses.length == 1 ? '' : 's'}',
+                  '${store.classTeacherClasses.length} ${store.labels.unitTeacher.toLowerCase()} section${store.classTeacherClasses.length == 1 ? '' : 's'}',
                   style: context.text.bodySmall?.copyWith(color: p.heroMuted),
                 ),
               ],
@@ -178,7 +181,7 @@ class _TeacherHomeTab extends StatelessWidget {
             children: [
               Expanded(
                 child: StatTile(
-                  label: 'Classes',
+                  label: store.labels.unitPlural,
                   value: '${store.allTeacherClasses.length}',
                   icon: Icons.groups_outlined,
                   onTap: () => onSwitchTab(1),
@@ -1325,7 +1328,6 @@ class _TeacherMoreTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
-    final p = context.palette;
 
     return ListView(
       padding: AppSpacing.screenPadding(context),
@@ -1333,7 +1335,10 @@ class _TeacherMoreTab extends StatelessWidget {
         AppCard(
           child: Row(
             children: [
-              Avatar(name: store.userName, size: AppSizes.avatarMd),
+              if (store.schoolBranding != null)
+                SchoolBrandAvatar(branding: store.schoolBranding, size: AppSizes.avatarMd)
+              else
+                Avatar(name: store.userName, size: AppSizes.avatarMd),
               const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
@@ -1344,10 +1349,15 @@ class _TeacherMoreTab extends StatelessWidget {
                       store.schoolName.isNotEmpty ? store.schoolName : 'Faculty Account',
                       style: context.text.bodySmall,
                     ),
+                    if (store.schoolBranding?.tagline?.isNotEmpty == true)
+                      Text(
+                        store.schoolBranding!.tagline!,
+                        style: context.text.labelSmall,
+                      ),
                   ],
                 ),
               ),
-              const StatusChip('Faculty', compact: true),
+              StatusChip(store.labels.unitTeacher, compact: true),
             ],
           ),
         ),
@@ -1433,12 +1443,7 @@ class _TeacherMoreTab extends StatelessWidget {
           onPressed: onSignOut,
         ),
         const SizedBox(height: AppSpacing.sm),
-        Center(
-          child: Text(
-            'Edunoxis Mobile · Faculty Edition',
-            style: context.text.bodySmall?.copyWith(color: p.textSecondary),
-          ),
-        ),
+        const PoweredByEdunoxis(),
       ],
     );
   }

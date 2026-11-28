@@ -14,6 +14,7 @@ import {
   PaginationBar,
   Stat,
   Table,
+  getSchoolLabels,
   useToast,
 } from '@school/ui';
 import { TODAY, usePortalAuth } from '@school/store';
@@ -33,6 +34,8 @@ function useClassStudents(classId) {
 }
 
 function TeacherHome({ allocations, classTeacherClasses, notices, timetable }) {
+  const { school } = usePortalAuth();
+  const labels = getSchoolLabels(school);
   const uniqueClasses = useMemo(() => {
     const map = new Map();
     for (const c of classTeacherClasses) map.set(c.id, c);
@@ -44,11 +47,11 @@ function TeacherHome({ allocations, classTeacherClasses, notices, timetable }) {
 
   return (
     <>
-      <PageHead title="Teacher Workspace" subtitle={`Today (${TODAY}) · Classes & subject allocations`} />
+      <PageHead title="Teacher Workspace" subtitle={`Today (${TODAY}) · ${labels.unitPlural} & subject allocations`} />
       <div className="kpis">
-        <Stat label="Assigned Classes" value={uniqueClasses.length} hint={`${classTeacherClasses.length} as Class Teacher`} />
+        <Stat label={`Assigned ${labels.unitPlural}`} value={uniqueClasses.length} hint={`${classTeacherClasses.length} as ${labels.unitTeacher}`} />
         <Stat label="Subject Allocations" value={allocations.length} hint="Authorized subjects" />
-        <Stat label="Students Taught" value={totalStudents} hint="Across assigned classes" />
+        <Stat label="Students Taught" value={totalStudents} hint={`Across assigned ${labels.unitPlural.toLowerCase()}`} />
         <Stat label="Weekly Periods" value={timetable.length} hint="Scheduled slots" />
       </div>
 
@@ -56,13 +59,13 @@ function TeacherHome({ allocations, classTeacherClasses, notices, timetable }) {
         <Card>
           <h3 style={{ margin: '0 0 12px' }}>My Allocations</h3>
           {!allocations.length && !classTeacherClasses.length ? (
-            <p className="muted">No classes assigned yet. Contact your Principal.</p>
+            <p className="muted">No {labels.unitPlural.toLowerCase()} assigned yet. Contact your Principal.</p>
           ) : (
             <>
               {classTeacherClasses.map((c) => (
                 <div className="list-item" key={`ct-${c.id}`}>
-                  <div className="grow"><b>Class {c.name}</b><small className="muted">Class Teacher · {c._count?.students ?? 0} students</small></div>
-                  <Badge>Class Teacher</Badge>
+                  <div className="grow"><b>{labels.unit} {c.name}</b><small className="muted">{labels.unitTeacher} · {c._count?.students ?? 0} students</small></div>
+                  <Badge>{labels.unitTeacher}</Badge>
                 </div>
               ))}
               {allocations.map((a) => (

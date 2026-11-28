@@ -143,6 +143,9 @@ class ErpApiClient {
   // ---- Auth & Public ----
   Future<Map<String, dynamic>> fetchAuthConfig() => _request('GET', '/public/auth/config');
 
+  Future<Map<String, dynamic>> fetchPublicSchoolBranding(String schoolCode) =>
+      _request('GET', '/public/school-branding/${Uri.encodeComponent(schoolCode.trim().toUpperCase())}');
+
   Future<Map<String, dynamic>> sendStudentOtp({required String schoolCode, required String phone}) =>
       _request('POST', '/public/auth/otp/send', body: {'schoolCode': schoolCode, 'phone': phone});
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import {
   AdminLayout,
+  BrandSplash,
   Card,
   ChangePasswordCard,
   DemoBanner,
@@ -9,7 +10,13 @@ import {
   Field,
   GoogleSignInButton,
   LoadingState,
+  PreloginBrandHeader,
   ThemeToggle,
+  getSchoolDisplayName,
+  getSchoolLabels,
+  useBrandDocumentTitle,
+  useBrandTheme,
+  useSchoolCodeLookup,
 } from '@school/ui';
 import { PortalAuthProvider, usePortalAuth } from '@school/store';
 import TeacherPortal from './TeacherPortal.jsx';
@@ -33,6 +40,7 @@ function TeacherLogin() {
   const [pendingGoogle, setPendingGoogle] = useState(null);
   const [error, setError] = useState(authError || '');
   const [loading, setLoading] = useState(false);
+  const preloginBranding = useSchoolCodeLookup(client, schoolCode);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -79,10 +87,11 @@ function TeacherLogin() {
         <ThemeToggle />
       </div>
       <Card style={{ maxWidth: 420, width: '100%', textAlign: 'left', padding: 28 }}>
-        <div className="brand" style={{ padding: 0, marginBottom: 14 }}>
-          <div><span className="dot" />Edunoxis Teacher</div>
-          <small>Faculty Classroom Portal</small>
-        </div>
+        <PreloginBrandHeader
+          branding={preloginBranding}
+          fallbackTitle="Edunoxis Teacher"
+          fallbackSub="Faculty Classroom Portal"
+        />
         <h2 style={{ margin: '0 0 6px' }}>Faculty Sign In</h2>
         <p className="muted" style={{ margin: '0 0 18px', fontSize: 13 }}>Sign in with your school code and teacher username.</p>
 
@@ -125,7 +134,9 @@ function TeacherLogin() {
 }
 
 function TeacherGate() {
-  const { status, user, school, client, setAuthenticatedSession, logout } = usePortalAuth();
+  const { status, user, school, token, client, setAuthenticatedSession, logout } = usePortalAuth();
+  useBrandTheme(status === 'authenticated' ? school?.brandColor : null);
+  useBrandDocumentTitle(status === 'authenticated' ? school : null, 'Faculty Portal');
 
   if (status === 'checking') {
     return <div className="landing"><LoadingState label="Restoring teacher session…" rows={3} /></div>;
@@ -153,19 +164,23 @@ function TeacherGate() {
   }
 
   return (
-    <RoutesForLayout user={user} school={school} logout={logout} />
+    <BrandSplash school={school} portalKey="teacher" token={token}>
+      <RoutesForLayout user={user} school={school} logout={logout} />
+    </BrandSplash>
   );
 }
 
 function RoutesForLayout({ user, school, logout }) {
+  const labels = getSchoolLabels(school);
   return (
     <Routes>
       <Route
         path="/*"
         element={
           <AdminLayout
-            brand={school?.name || 'Edunoxis'}
-            sub={`Teacher · ${user.name}`}
+            brand={getSchoolDisplayName(school, 'Edunoxis')}
+            sub={`${user.name} · ${labels.unitTeacher}`}
+            school={school}
             nav={NAV}
             base=""
             user={user.name?.slice(0, 2).toUpperCase() || 'TR'}

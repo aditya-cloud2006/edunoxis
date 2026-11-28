@@ -59,7 +59,13 @@ export default defineConfig({
       command: 'npx vite --host 127.0.0.1 --port 5187 apps/marketing',
       url: 'http://127.0.0.1:5187',
       reuseExistingServer: !process.env.CI,
-      env: { VITE_API_URL: E2E_API },
+      env: {
+        VITE_API_URL: E2E_API,
+        VITE_STUDENT_URL: 'http://127.0.0.1:5183',
+        VITE_SCHOOL_ADMIN_URL: 'http://127.0.0.1:5184',
+        VITE_SUPER_ADMIN_URL: 'http://127.0.0.1:5185',
+        VITE_TEACHER_URL: 'http://127.0.0.1:5186',
+      },
     },
   ],
 });

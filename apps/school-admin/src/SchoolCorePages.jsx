@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  AttendanceMarker,
   Badge,
   Card,
   EmptyState,
@@ -14,12 +13,11 @@ import {
   Stat,
   Table,
   formatCurrency,
+  getSchoolLabels,
   useToast,
 } from '@school/ui';
-import { TODAY, usePortalAuth } from '@school/store';
+import { usePortalAuth, TODAY } from '@school/store';
 import {
-  useSchoolAttendanceRecords,
-  useSchoolAttendanceSummary,
   useSchoolClasses,
   useSchoolDashboard,
   useSchoolFeePayments,
@@ -463,6 +461,8 @@ export function Staff() {
 }
 
 export function Classes() {
+  const { school } = usePortalAuth();
+  const labels = getSchoolLabels(school);
   const [toast, show] = useToast();
   const [selectedClassId, setSelectedClassId] = useState('');
   const [newClassName, setNewClassName] = useState('');
@@ -529,22 +529,22 @@ export function Classes() {
 
   return (
     <>
-      <PageHead title="Classes, Teachers & Timetable" subtitle="Class sections, subject allocations, and weekly slots">
+      <PageHead title={`${labels.unitPlural}, Faculty & Timetable`} subtitle={`${labels.unitSection}s, subject allocations, and weekly slots`}>
         <form className="row" onSubmit={addClass} style={{ gap: 8 }}>
           <input placeholder="e.g. 6-A" value={newClassName} onChange={(e) => setNewClassName(e.target.value)} style={{ width: 120 }} />
-          <button type="submit" className="btn sm" disabled={createClass.isPending}>+ Add Class</button>
+          <button type="submit" className="btn sm" disabled={createClass.isPending}>+ Add {labels.unit}</button>
         </form>
       </PageHead>
 
       <div className="grid2">
         <Card>
-          <h3 style={{ margin: '0 0 12px' }}>Sections ({classes.length})</h3>
+          <h3 style={{ margin: '0 0 12px' }}>{labels.section}s ({classes.length})</h3>
           {classes.map((c) => (
             <div className="list-item" key={c.id}>
               <div className="grow">
                 <b>{c.name}</b>
                 <small className="muted">
-                  Teacher: {c.classTeacher?.name || 'Unassigned'} · {c._count?.students ?? 0} students
+                  {labels.unitTeacher}: {c.classTeacher?.name || 'Unassigned'} · {c._count?.students ?? 0} students
                 </small>
               </div>
               <button
@@ -595,7 +595,7 @@ export function Classes() {
       {allocModal && (
         <Modal title={`Allocate Teachers — ${allocModal.name}`} onClose={() => setAllocModal(null)}>
           <form onSubmit={saveAlloc}>
-            <Field label="Class Teacher">
+            <Field label={labels.unitTeacher}>
               <select value={allocModal.classTeacherId} onChange={(e) => setAllocModal({ ...allocModal, classTeacherId: e.target.value })}>
                 <option value="">None</option>
                 {teachers.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.subject || 'General'})</option>)}
@@ -616,90 +616,7 @@ export function Classes() {
   );
 }
 
-export function Attendance() {
-  const [toast, show] = useToast();
-  const [date, setDate] = useState(TODAY);
-  const [selectedClassId, setSelectedClassId] = useState('');
-  const [draftMarks, setDraftMarks] = useState(null);
-
-  const { data: sumData, isLoading: sumLoading, error: sumError, refetch } = useSchoolAttendanceSummary(date);
-  const { data: classesData } = useSchoolClasses(true);
-  const classes = classesData?.classes || [];
-  const activeClassId = selectedClassId || classes[0]?.id || '';
-
-  const { data: rosterData } = useSchoolStudents({ page: 1, classId: activeClassId });
-  const { data: markedData } = useSchoolAttendanceRecords(activeClassId, date);
-  const { saveAttendance } = useSchoolMutations();
-
-  const summary = sumData?.summary || [];
-  const students = rosterData?.students || [];
-  const existingMap = Object.fromEntries((markedData?.records || []).map((r) => [r.studentId, r.status === 'PRESENT' ? 'P' : 'A']));
-  const currentMap = draftMarks || Object.fromEntries(students.map((s) => [s.id, existingMap[s.id] || 'P']));
-
-  const handleSave = async () => {
-    if (!activeClassId || !students.length) return;
-    try {
-      const marks = Object.fromEntries(students.map((s) => [s.id, (currentMap[s.id] || 'P') === 'P' ? 'PRESENT' : 'ABSENT']));
-      const res = await saveAttendance.mutateAsync({ classId: activeClassId, date, marks });
-      setDraftMarks(null);
-      show(`Saved attendance for ${res.count} students`);
-    } catch (err) {
-      show(err?.message || 'Could not save attendance');
-    }
-  };
-
-  if (sumLoading) return <LoadingState label="Loading attendance summary…" />;
-  if (sumError) return <ErrorState error={sumError} onRetry={refetch} />;
-
-  return (
-    <>
-      <PageHead title="Attendance Register" subtitle="Daily school summary and office override register">
-        <input type="date" max={TODAY} value={date} onChange={(e) => { setDate(e.target.value); setDraftMarks(null); }} style={{ width: 'auto' }} />
-      </PageHead>
-
-      <div className="grid2">
-        <Card>
-          <h3 style={{ margin: '0 0 12px' }}>Class Summary ({date})</h3>
-          {summary.map((row) => (
-            <div className="list-item" key={row.classId} style={{ cursor: 'pointer' }} onClick={() => { setSelectedClassId(row.classId); setDraftMarks(null); }}>
-              <div className="grow">
-                <b>{row.cls}</b>
-                <small className="muted">Teacher: {row.classTeacher} · {row.total} students</small>
-              </div>
-              {row.marked ? (
-                <span><b>{row.present}P</b> / <span className="muted">{row.absent}A</span></span>
-              ) : (
-                <Badge>PENDING</Badge>
-              )}
-            </div>
-          ))}
-        </Card>
-
-        <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>Mark / Edit Class</h3>
-            <select value={activeClassId} onChange={(e) => { setSelectedClassId(e.target.value); setDraftMarks(null); }} style={{ width: 'auto' }}>
-              {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </div>
-          {!students.length ? (
-            <p className="muted">No active students in this class.</p>
-          ) : (
-            <AttendanceMarker
-              students={students}
-              attendance={currentMap}
-              onToggle={(sid) => setDraftMarks({ ...currentMap, [sid]: currentMap[sid] === 'P' ? 'A' : 'P' })}
-              onMarkAll={(val) => setDraftMarks(Object.fromEntries(students.map((s) => [s.id, val])))}
-              onSave={handleSave}
-              saveLabel={saveAttendance.isPending ? 'Saving…' : 'Save Attendance'}
-            />
-          )}
-        </Card>
-      </div>
-      {toast}
-    </>
-  );
-}
+export { Attendance } from './AttendanceOverviewPage.jsx';
 
 export function Fees() {
   const { school } = usePortalAuth();

@@ -14,6 +14,8 @@ import {
   Stat,
   Table,
   formatCurrency,
+  getSchoolDisplayName,
+  getSchoolLabels,
   launchFeeCheckout,
   useToast,
 } from '@school/ui';
@@ -21,6 +23,7 @@ import { TODAY, usePortalAuth } from '@school/store';
 
 function StudentHome() {
   const { client, school } = usePortalAuth();
+  const labels = getSchoolLabels(school);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['student', 'overview'],
     queryFn: () => client.get('/api/v1/student/overview'),
@@ -37,7 +40,7 @@ function StudentHome() {
     <>
       <PageHead
         title={`${st.name || 'Student'} (${st.cls?.name || ''})`}
-        subtitle={`${school?.name || ''} · Adm No: ${st.admNo || '—'} · Roll #${st.roll ?? '—'} · Class Teacher: ${st.cls?.classTeacher?.name || '—'}`}
+        subtitle={`${getSchoolDisplayName(school, '')} · Adm No: ${st.admNo || '—'} · Roll #${st.roll ?? '—'} · ${labels.unitTeacher}: ${st.cls?.classTeacher?.name || '—'}`}
       />
       {/* No fee figures displayed on Home overview; Fees have their dedicated screen */}
       <div className="kpis">

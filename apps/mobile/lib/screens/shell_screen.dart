@@ -41,17 +41,27 @@ class _AppShellScreenState extends State<AppShellScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         titleSpacing: AppSpacing.screenHorizontal(context),
-        title: ChildSwitcher(
-          student: student,
-          children: store.children,
-          onSelectChild: (sid) async {
-            try {
-              await store.switchChild(sid);
-              if (context.mounted) showAppSnackBar(context, 'Switched student profile');
-            } catch (e) {
-              if (context.mounted) showAppSnackBar(context, e.toString(), isError: true);
-            }
-          },
+        title: Row(
+          children: [
+            if (store.schoolBranding != null) ...[
+              SchoolBrandAvatar(branding: store.schoolBranding, size: 32),
+              const SizedBox(width: AppSpacing.sm),
+            ],
+            Expanded(
+              child: ChildSwitcher(
+                student: student,
+                children: store.children,
+                onSelectChild: (sid) async {
+                  try {
+                    await store.switchChild(sid);
+                    if (context.mounted) showAppSnackBar(context, 'Switched student profile');
+                  } catch (e) {
+                    if (context.mounted) showAppSnackBar(context, e.toString(), isError: true);
+                  }
+                },
+              ),
+            ),
+          ],
         ),
         actions: [
           const ThemeToggleIcon(),

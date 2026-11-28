@@ -23,22 +23,63 @@ class HomeTab extends StatelessWidget {
     final todaySlots = store.studentTimetable
         .where((s) => s.day.toLowerCase().startsWith(todayName.toLowerCase()))
         .toList();
-    final previewSlots = (todaySlots.isNotEmpty ? todaySlots : store.studentTimetable).take(3).toList();
-    final nextClass = previewSlots.isNotEmpty ? previewSlots.first.subject : '—';
+    final previewSlots =
+        (todaySlots.isNotEmpty ? todaySlots : store.studentTimetable)
+            .take(3)
+            .toList();
+    final nextClass = previewSlots.isNotEmpty
+        ? previewSlots.first.subject
+        : '—';
 
     final quickActions = [
       ('Attendance', Icons.calendar_month_rounded, () => onSwitchTab(1)),
-      ('Results', Icons.bar_chart_rounded, () => _push(context, const ResultsScreen())),
+      (
+        'Results',
+        Icons.bar_chart_rounded,
+        () => _push(context, const ResultsScreen()),
+      ),
       ('Homework', Icons.assignment_rounded, () => onSwitchTab(3)),
-      ('Timetable', Icons.schedule_rounded, () => _push(context, const TimetableScreen())),
+      (
+        'Timetable',
+        Icons.schedule_rounded,
+        () => _push(context, const TimetableScreen()),
+      ),
       ('Fees', Icons.account_balance_wallet_rounded, () => onSwitchTab(2)),
-      ('Leave', Icons.event_busy_rounded, () => _push(context, const LeaveScreen())),
-      ('Events', Icons.event_available_rounded, () => _push(context, const EventsScreen())),
-      ('Diary', Icons.menu_book_rounded, () => _push(context, const DiaryScreen())),
-      ('Transport', Icons.directions_bus_rounded, () => _push(context, const TransportScreen())),
-      ('Library', Icons.local_library_rounded, () => _push(context, const LibraryScreen())),
-      ('Help Desk', Icons.support_agent_rounded, () => _push(context, const HelpDeskScreen())),
-      ('Notices', Icons.campaign_rounded, () => _push(context, const NoticesScreen())),
+      (
+        'Leave',
+        Icons.event_busy_rounded,
+        () => _push(context, const LeaveScreen()),
+      ),
+      (
+        'Events',
+        Icons.event_available_rounded,
+        () => _push(context, const EventsScreen()),
+      ),
+      (
+        'Diary',
+        Icons.menu_book_rounded,
+        () => _push(context, const DiaryScreen()),
+      ),
+      (
+        'Transport',
+        Icons.directions_bus_rounded,
+        () => _push(context, const TransportScreen()),
+      ),
+      (
+        'Library',
+        Icons.local_library_rounded,
+        () => _push(context, const LibraryScreen()),
+      ),
+      (
+        'Help Desk',
+        Icons.support_agent_rounded,
+        () => _push(context, const HelpDeskScreen()),
+      ),
+      (
+        'Notices',
+        Icons.campaign_rounded,
+        () => _push(context, const NoticesScreen()),
+      ),
     ];
 
     // Hard constraint: Home NEVER displays fee due or paid amounts.
@@ -51,15 +92,32 @@ class HomeTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(store.schoolName, style: context.text.bodySmall?.copyWith(color: p.heroMuted)),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Hello, ${student.guardianName}',
-                  style: context.text.headlineSmall?.copyWith(color: p.heroText),
+                Row(
+                  children: [
+                    if (store.schoolBranding != null) ...[
+                      SchoolBrandAvatar(branding: store.schoolBranding, size: 36, inverted: true),
+                      const SizedBox(width: AppSpacing.sm),
+                    ],
+                    Expanded(
+                      child: Text(
+                        store.schoolBranding?.displayName ?? store.schoolName,
+                        style: context.text.titleSmall?.copyWith(color: p.heroText),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Adm ${student.admNo} · Class Teacher: ${student.classTeacherName}',
+                  'Hello, ${student.guardianName}',
+                  style: context.text.headlineSmall?.copyWith(
+                    color: p.heroText,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Adm ${student.admNo} · ${store.labels.unitTeacher}: ${student.classTeacherName}',
                   style: context.text.bodySmall?.copyWith(color: p.heroMuted),
                 ),
               ],
@@ -85,19 +143,24 @@ class HomeTab extends StatelessWidget {
                   value: '${store.pendingHomeworkCount}',
                   trend: 'Pending',
                   icon: Icons.assignment_late_outlined,
-                  accentColor: store.pendingHomeworkCount > 0 ? p.warning : p.success,
+                  accentColor: store.pendingHomeworkCount > 0
+                      ? p.warning
+                      : p.success,
                   onTap: () => onSwitchTab(3),
                 ),
               ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: StatTile(
+                  label: 'Next Class',
+                  value: nextClass,
+                  trend: todayName,
+                  icon: Icons.schedule_rounded,
+                  accentColor: p.info,
+                  onTap: () => _push(context, const TimetableScreen()),
+                ),
+              ),
             ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          AppListTile(
-            icon: Icons.schedule_rounded,
-            iconColor: p.info,
-            title: 'Next Class · $nextClass',
-            subtitle: todayName,
-            onTap: () => _push(context, const TimetableScreen()),
           ),
           const SizedBox(height: AppSpacing.xxl),
           SectionHeader(
@@ -110,7 +173,9 @@ class HomeTab extends StatelessWidget {
             AppCard(
               child: Text(
                 'No classes scheduled yet.',
-                style: context.text.bodyMedium?.copyWith(color: p.textSecondary),
+                style: context.text.bodyMedium?.copyWith(
+                  color: p.textSecondary,
+                ),
               ),
             )
           else
@@ -118,7 +183,8 @@ class HomeTab extends StatelessWidget {
               AppListTile(
                 icon: Icons.schedule_rounded,
                 title: slot.subject,
-                subtitle: '${slot.day} · ${slot.time}${slot.subtitle.isNotEmpty ? ' · ${slot.subtitle}' : ''}',
+                subtitle:
+                    '${slot.day} · ${slot.time}${slot.subtitle.isNotEmpty ? ' · ${slot.subtitle}' : ''}',
               ),
               const SizedBox(height: AppSpacing.sm),
             ],
@@ -127,7 +193,9 @@ class HomeTab extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           LayoutBuilder(
             builder: (context, constraints) {
-              final cols = constraints.maxWidth < AppSizes.quickGridCompactWidth ? 3 : 4;
+              final cols = constraints.maxWidth < AppSizes.quickGridCompactWidth
+                  ? 3
+                  : 4;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -153,12 +221,18 @@ class HomeTab extends StatelessWidget {
                             color: p.brandSoft,
                             borderRadius: AppRadius.input,
                           ),
-                          child: Icon(item.$2, size: AppSizes.inlineIcon, color: p.brandText),
+                          child: Icon(
+                            item.$2,
+                            size: AppSizes.inlineIcon,
+                            color: p.brandText,
+                          ),
                         ),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
                           item.$1,
-                          style: context.text.bodySmall?.copyWith(color: p.textPrimary),
+                          style: context.text.bodySmall?.copyWith(
+                            color: p.textPrimary,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
@@ -181,7 +255,9 @@ class HomeTab extends StatelessWidget {
             AppCard(
               child: Text(
                 'No notices posted yet.',
-                style: context.text.bodyMedium?.copyWith(color: p.textSecondary),
+                style: context.text.bodyMedium?.copyWith(
+                  color: p.textSecondary,
+                ),
               ),
             )
           else
@@ -193,7 +269,9 @@ class HomeTab extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Expanded(child: Text(n.title, style: context.text.titleSmall)),
+                        Expanded(
+                          child: Text(n.title, style: context.text.titleSmall),
+                        ),
                         const SizedBox(width: AppSpacing.sm),
                         StatusChip(n.audience, compact: true),
                       ],
@@ -268,16 +346,26 @@ class _AttendanceTabState extends State<AttendanceTab> {
       final dt = rec['date'] ?? '';
       if (dt.isNotEmpty) statusMap[dt] = rec['status'] ?? '';
     }
-    final monthEntries = store.attendanceRecords.where((r) => (r['date'] ?? '').startsWith(prefix)).toList();
-    final present = monthEntries.where((r) => r['status']?.toUpperCase() == 'PRESENT').length;
-    final absent = monthEntries.where((r) => r['status']?.toUpperCase() == 'ABSENT').length;
-    final late = monthEntries.where((r) => r['status']?.toUpperCase() == 'LATE').length;
+    final monthEntries = store.attendanceRecords
+        .where((r) => (r['date'] ?? '').startsWith(prefix))
+        .toList();
+    final present = monthEntries
+        .where((r) => r['status']?.toUpperCase() == 'PRESENT')
+        .length;
+    final absent = monthEntries
+        .where((r) => r['status']?.toUpperCase() == 'ABSENT')
+        .length;
+    final late = monthEntries
+        .where((r) => r['status']?.toUpperCase() == 'LATE')
+        .length;
     final pct = monthEntries.isEmpty
         ? (store.currentStudent?.attendancePct ?? 0)
         : ((present + late) * 100 / monthEntries.length).round();
 
     final absences = store.attendanceRecords
-        .where((r) => ['ABSENT', 'LATE'].contains((r['status'] ?? '').toUpperCase()))
+        .where(
+          (r) => ['ABSENT', 'LATE'].contains((r['status'] ?? '').toUpperCase()),
+        )
         .toList();
 
     return RefreshIndicator(
@@ -317,8 +405,12 @@ class _AttendanceTabState extends State<AttendanceTab> {
           MonthCalendarGrid(
             month: _month,
             statusByDate: statusMap,
-            onPrevMonth: () => setState(() => _month = DateTime(_month.year, _month.month - 1)),
-            onNextMonth: () => setState(() => _month = DateTime(_month.year, _month.month + 1)),
+            onPrevMonth: () => setState(
+              () => _month = DateTime(_month.year, _month.month - 1),
+            ),
+            onNextMonth: () => setState(
+              () => _month = DateTime(_month.year, _month.month + 1),
+            ),
           ),
           const SizedBox(height: AppSpacing.xxl),
           const SectionHeader(title: 'Absence & Late Log'),
@@ -328,17 +420,25 @@ class _AttendanceTabState extends State<AttendanceTab> {
               child: EmptyState(
                 icon: Icons.calendar_today_outlined,
                 title: 'No attendance marked yet',
-                message: 'Daily records will appear here once class attendance is submitted.',
+                message:
+                    'Daily records will appear here once class attendance is submitted.',
               ),
             )
           else if (absences.isEmpty)
             AppCard(
               child: Row(
                 children: [
-                  Icon(Icons.verified_rounded, color: p.success, size: AppSizes.inlineIcon),
+                  Icon(
+                    Icons.verified_rounded,
+                    color: p.success,
+                    size: AppSizes.inlineIcon,
+                  ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
-                    child: Text('Zero absences recorded in recent history.', style: context.text.bodyMedium),
+                    child: Text(
+                      'Zero absences recorded in recent history.',
+                      style: context.text.bodyMedium,
+                    ),
                   ),
                 ],
               ),
@@ -414,7 +514,8 @@ class _FeesTabState extends State<FeesTab> {
       _showPaymentResultDialog(
         success: true,
         title: 'Payment Verified',
-        message: 'Receipt $receiptNo has been generated and recorded against your account.',
+        message:
+            'Receipt $receiptNo has been generated and recorded against your account.',
       );
     } catch (e) {
       if (!mounted) return;
@@ -434,7 +535,8 @@ class _FeesTabState extends State<FeesTab> {
     _showPaymentResultDialog(
       success: false,
       title: 'Payment Incomplete',
-      message: res.message ?? 'Payment was cancelled or declined at the gateway.',
+      message:
+          res.message ?? 'Payment was cancelled or declined at the gateway.',
     );
   }
 
@@ -450,7 +552,9 @@ class _FeesTabState extends State<FeesTab> {
         title: Row(
           children: [
             Icon(
-              success ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+              success
+                  ? Icons.check_circle_rounded
+                  : Icons.error_outline_rounded,
               color: success ? p.success : p.danger,
               size: AppSizes.inlineIcon,
             ),
@@ -460,7 +564,10 @@ class _FeesTabState extends State<FeesTab> {
         ),
         content: Text(message, style: ctx.text.bodyMedium),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
         ],
       ),
     );
@@ -480,7 +587,10 @@ class _FeesTabState extends State<FeesTab> {
         'name': store.schoolName,
         'description': '${fee.month} Fee Invoice',
         'order_id': order['orderId'],
-        'prefill': {'name': st?.guardianName ?? '', 'contact': st?.guardianPhone ?? ''},
+        'prefill': {
+          'name': st?.guardianName ?? '',
+          'contact': st?.guardianPhone ?? '',
+        },
         'theme': {'color': AppPalette.razorpayBrandHex},
       });
     } catch (e) {
@@ -502,14 +612,21 @@ class _FeesTabState extends State<FeesTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Due ${formatIndianDate(f.dueDate)}', style: ctx.text.bodySmall),
+              Text(
+                'Due ${formatIndianDate(f.dueDate)}',
+                style: ctx.text.bodySmall,
+              ),
               StatusChip(f.status),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
           InfoRow(label: 'Total Fee', value: formatRupee(f.total)),
           InfoRow(label: 'Amount Paid', value: formatRupee(f.paid)),
-          InfoRow(label: 'Balance Due', value: formatRupee(f.balance), showDivider: f.payments.isNotEmpty),
+          InfoRow(
+            label: 'Balance Due',
+            value: formatRupee(f.balance),
+            showDivider: f.payments.isNotEmpty,
+          ),
           if (f.payments.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             Text('Receipts', style: ctx.text.titleSmall),
@@ -578,7 +695,8 @@ class _FeesTabState extends State<FeesTab> {
                 child: StatTile(
                   label: 'Total Paid',
                   value: formatRupee(totalPaid),
-                  trend: '${store.fees.where((f) => f.paid > 0).length} receipts',
+                  trend:
+                      '${store.fees.where((f) => f.paid > 0).length} receipts',
                   icon: Icons.check_circle_outline_rounded,
                   accentColor: p.success,
                 ),
@@ -596,17 +714,24 @@ class _FeesTabState extends State<FeesTab> {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text(f.month, style: context.text.titleMedium)),
+                      Expanded(
+                        child: Text(f.month, style: context.text.titleMedium),
+                      ),
                       const SizedBox(width: AppSpacing.sm),
                       StatusChip(f.status),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.sm),
-                  InfoRow(label: 'Total / Paid', value: '${formatRupee(f.total)} / ${formatRupee(f.paid)}'),
+                  InfoRow(
+                    label: 'Total / Paid',
+                    value: '${formatRupee(f.total)} / ${formatRupee(f.paid)}',
+                  ),
                   InfoRow(
                     label: 'Balance Due',
                     value: formatRupee(f.balance),
-                    showDivider: f.payments.isNotEmpty || (f.balance > 0 && store.onlinePaymentsEnabled),
+                    showDivider:
+                        f.payments.isNotEmpty ||
+                        (f.balance > 0 && store.onlinePaymentsEnabled),
                   ),
                   for (final pm in f.payments)
                     InfoRow(
@@ -716,7 +841,12 @@ class _HomeworkTabState extends State<HomeworkTab> {
                     icon: Icons.done_rounded,
                     onPressed: () async {
                       await store.submitHomework(hw.id);
-                      if (context.mounted) showAppSnackBar(context, 'Homework marked as submitted');
+                      if (context.mounted) {
+                        showAppSnackBar(
+                          context,
+                          'Homework marked as submitted',
+                        );
+                      }
                     },
                   ),
                 ],
@@ -738,36 +868,87 @@ class MoreTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = ErpScope.of(context);
 
-    void push(Widget screen) => Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    void push(Widget screen) =>
+        Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
     return ListView(
       padding: AppSpacing.screenPadding(context),
       children: [
         const SectionHeader(title: 'Academics'),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.bar_chart_rounded, title: 'Exam Results', subtitle: 'Report cards & subject scores', onTap: () => push(const ResultsScreen())),
+        AppListTile(
+          icon: Icons.bar_chart_rounded,
+          title: 'Exam Results',
+          subtitle: 'Report cards & subject scores',
+          onTap: () => push(const ResultsScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.schedule_rounded, title: 'Timetable', subtitle: 'Weekly Mon–Sat class schedule', onTap: () => push(const TimetableScreen())),
+        AppListTile(
+          icon: Icons.schedule_rounded,
+          title: 'Timetable',
+          subtitle: 'Weekly Mon–Sat class schedule',
+          onTap: () => push(const TimetableScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.menu_book_rounded, title: 'Diary Remarks', subtitle: 'Notes from class teachers', onTap: () => push(const DiaryScreen())),
+        AppListTile(
+          icon: Icons.menu_book_rounded,
+          title: 'Diary Remarks',
+          subtitle: 'Notes from class teachers',
+          onTap: () => push(const DiaryScreen()),
+        ),
         const SizedBox(height: AppSpacing.xxl),
         const SectionHeader(title: 'Campus & Support'),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.event_busy_rounded, title: 'Leave Requests', subtitle: 'Apply & track approvals', onTap: () => push(const LeaveScreen())),
+        AppListTile(
+          icon: Icons.event_busy_rounded,
+          title: 'Leave Requests',
+          subtitle: 'Apply & track approvals',
+          onTap: () => push(const LeaveScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.directions_bus_rounded, title: 'Transport Bus', subtitle: 'Route, driver & stops', onTap: () => push(const TransportScreen())),
+        AppListTile(
+          icon: Icons.directions_bus_rounded,
+          title: 'Transport Bus',
+          subtitle: 'Route, driver & stops',
+          onTap: () => push(const TransportScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.local_library_rounded, title: 'Library Books', subtitle: 'Issued books & return dates', onTap: () => push(const LibraryScreen())),
+        AppListTile(
+          icon: Icons.local_library_rounded,
+          title: 'Library Books',
+          subtitle: 'Issued books & return dates',
+          onTap: () => push(const LibraryScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.event_available_rounded, title: 'School Events', subtitle: 'Holidays, PTMs & exams', onTap: () => push(const EventsScreen())),
+        AppListTile(
+          icon: Icons.event_available_rounded,
+          title: 'School Events',
+          subtitle: 'Holidays, PTMs & exams',
+          onTap: () => push(const EventsScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.campaign_rounded, title: 'Notices', subtitle: 'School circulars', onTap: () => push(const NoticesScreen())),
+        AppListTile(
+          icon: Icons.campaign_rounded,
+          title: 'Notices',
+          subtitle: 'School circulars',
+          onTap: () => push(const NoticesScreen()),
+        ),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.support_agent_rounded, title: 'Help Desk', subtitle: 'Contact school office', onTap: () => push(const HelpDeskScreen())),
+        AppListTile(
+          icon: Icons.support_agent_rounded,
+          title: 'Help Desk',
+          subtitle: 'Contact school office',
+          onTap: () => push(const HelpDeskScreen()),
+        ),
         const SizedBox(height: AppSpacing.xxl),
         const SectionHeader(title: 'Account'),
         const SizedBox(height: AppSpacing.sm),
-        AppListTile(icon: Icons.person_outline_rounded, title: 'Profile & Settings', subtitle: 'Theme, student details & password', onTap: () => push(const ProfileScreen())),
+        AppListTile(
+          icon: Icons.person_outline_rounded,
+          title: 'Profile & Settings',
+          subtitle: 'Theme, student details & password',
+          onTap: () => push(const ProfileScreen()),
+        ),
         const SizedBox(height: AppSpacing.lg),
         SecondaryButton(
           label: 'Sign Out',
@@ -785,6 +966,8 @@ class MoreTab extends StatelessWidget {
             }
           },
         ),
+        const SizedBox(height: AppSpacing.lg),
+        const PoweredByEdunoxis(),
       ],
     );
   }

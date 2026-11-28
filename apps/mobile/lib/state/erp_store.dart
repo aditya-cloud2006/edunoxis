@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,16 +9,20 @@ class ErpStore extends ChangeNotifier {
   static const _tokenKey = 'edunoxis_auth_token';
   static const _roleKey = 'edunoxis_auth_role';
   static const _schoolKey = 'edunoxis_school_name';
+  static const _brandingKey = 'edunoxis_school_branding';
 
   final ErpApiClient api;
   final FlutterSecureStorage? _storage;
+  final Map<String, SchoolBranding> _publicBrandingCache = {};
 
   ThemeMode _themeMode = ThemeMode.light;
   bool _restoring = false;
   bool _mustChangePassword = false;
+  bool _showBrandSplash = false;
   String? _role;
   String _userName = '';
   String _schoolName = '';
+  SchoolBranding? _branding;
   String? _error;
 
   // Student state
@@ -68,7 +73,20 @@ class ErpStore extends ChangeNotifier {
   bool get mustChangePassword => _mustChangePassword;
   String? get error => _error;
   String get userName => _userName;
-  String get schoolName => _schoolName;
+  String get schoolName => _branding?.displayName ?? _schoolName;
+  SchoolBranding? get schoolBranding => _branding;
+  BrandLabels get labels => _branding?.labels ?? BrandLabels.defaults;
+  bool get showBrandSplash => _showBrandSplash;
+  Color? get brandAccentColor {
+    final val = SchoolBranding.parseAccessibleColorValue(_branding?.brandColor);
+    return val != null ? Color(val) : null;
+  }
+
+  void dismissBrandSplash() {
+    if (!_showBrandSplash) return;
+    _showBrandSplash = false;
+    notifyListeners();
+  }
 
   bool get isAuthenticated => api.authToken != null && _role == 'STUDENT_PARENT';
   bool get isTeacherAuthenticated => api.authToken != null && _role == 'TEACHER';
@@ -159,6 +177,53 @@ class ErpStore extends ChangeNotifier {
     }
   }
 
+  Future<void> _setBranding(Map<String, dynamic>? schoolMap) async {
+    if (schoolMap == null) return;
+    final parsed = SchoolBranding.fromJson(schoolMap);
+    _branding = parsed;
+    _schoolName = parsed.displayName;
+    if (parsed.code.isNotEmpty) {
+      _publicBrandingCache[parsed.code.toUpperCase()] = parsed;
+    }
+    final encoded = jsonEncode(parsed.toJson());
+    await _writeSecure(_schoolKey, parsed.displayName);
+    await _writeSecure(_brandingKey, encoded);
+    if (parsed.code.isNotEmpty) {
+      await _writeSecure('edunoxis_brand_cache_${parsed.code.toUpperCase()}', encoded);
+    }
+  }
+
+  Future<SchoolBranding?> lookupPublicBranding(String rawCode) async {
+    final code = rawCode.trim().toUpperCase();
+    if (code.length < 3) return null;
+    if (_publicBrandingCache.containsKey(code)) {
+      return _publicBrandingCache[code];
+    }
+    try {
+      final res = await api.fetchPublicSchoolBranding(code);
+      final raw = res['branding'];
+      if (raw is Map<String, dynamic>) {
+        final b = SchoolBranding.fromJson(raw);
+        _publicBrandingCache[code] = b;
+        await _writeSecure('edunoxis_brand_cache_$code', jsonEncode(b.toJson()));
+        return b;
+      }
+    } catch (_) {
+      final cachedRaw = await _readSecure('edunoxis_brand_cache_$code');
+      if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cachedRaw);
+          if (decoded is Map<String, dynamic>) {
+            final b = SchoolBranding.fromJson(decoded);
+            _publicBrandingCache[code] = b;
+            return b;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
   Future<void> restoreSession() async {
     _restoring = true;
     notifyListeners();
@@ -169,6 +234,16 @@ class ErpStore extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      final cachedBrandRaw = await _readSecure(_brandingKey);
+      if (cachedBrandRaw != null && cachedBrandRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cachedBrandRaw);
+          if (decoded is Map<String, dynamic>) {
+            _branding = SchoolBranding.fromJson(decoded);
+            _schoolName = _branding!.displayName;
+          }
+        } catch (_) {}
+      }
       api.authToken = token;
       final me = await api.getMe();
       final user = me['user'] as Map<String, dynamic>?;
@@ -178,7 +253,11 @@ class ErpStore extends ChangeNotifier {
       }
       _role = user['role']?.toString();
       _userName = user['name']?.toString() ?? '';
-      _schoolName = (user['school'] is Map ? user['school']['name'] : await _readSecure(_schoolKey))?.toString() ?? '';
+      if (user['school'] is Map<String, dynamic>) {
+        await _setBranding(user['school'] as Map<String, dynamic>);
+      } else {
+        _schoolName = (await _readSecure(_schoolKey))?.toString() ?? _schoolName;
+      }
       _mustChangePassword = user['mustChangePassword'] == true;
       if (!_mustChangePassword) {
         if (_role == 'STUDENT_PARENT') await loadStudentDashboard();
@@ -201,13 +280,19 @@ class ErpStore extends ChangeNotifier {
     api.authToken = token;
     _role = user['role']?.toString();
     _userName = user['name']?.toString() ?? '';
-    _schoolName = school?['name']?.toString() ?? '';
     _mustChangePassword = user['mustChangePassword'] == true;
     _error = null;
+    if (school != null) {
+      await _setBranding(school);
+      _showBrandSplash = !_mustChangePassword;
+    } else {
+      _schoolName = '';
+      _branding = null;
+      _showBrandSplash = false;
+    }
 
     await _writeSecure(_tokenKey, token);
     await _writeSecure(_roleKey, _role);
-    await _writeSecure(_schoolKey, _schoolName);
 
     if (!_mustChangePassword) {
       if (_role == 'STUDENT_PARENT') await loadStudentDashboard();
@@ -290,6 +375,8 @@ class ErpStore extends ChangeNotifier {
     _role = null;
     _userName = '';
     _schoolName = '';
+    _branding = null;
+    _showBrandSplash = false;
     _mustChangePassword = false;
     _student = null;
     _children = [];
@@ -300,6 +387,7 @@ class ErpStore extends ChangeNotifier {
     await _writeSecure(_tokenKey, null);
     await _writeSecure(_roleKey, null);
     await _writeSecure(_schoolKey, null);
+    await _writeSecure(_brandingKey, null);
     notifyListeners();
   }
 
@@ -324,6 +412,9 @@ class ErpStore extends ChangeNotifier {
     if (newTok != null && newTok.isNotEmpty) {
       api.authToken = newTok;
       await _writeSecure(_tokenKey, newTok);
+    }
+    if (res['school'] is Map<String, dynamic>) {
+      await _setBranding(res['school'] as Map<String, dynamic>);
     }
     _fees = [];
     _attendanceRecords = [];

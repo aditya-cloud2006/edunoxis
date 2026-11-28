@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePortalAuth } from '@school/store';
 
 export function useSchoolDashboard() {
@@ -42,6 +42,63 @@ export function useSchoolAttendanceSummary(date) {
   return useQuery({
     queryKey: ['school', 'attendance-summary', date],
     queryFn: () => client.get('/api/v1/school/attendance/summary', { query: { date } }),
+  });
+}
+
+export function useSchoolAttendanceOverview(date) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['school', 'attendance-overview', date],
+    queryFn: () => client.get('/api/v1/school/attendance/overview', { query: { date } }),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: true,
+    enabled: Boolean(date),
+  });
+}
+
+export function useSchoolAttendanceAbsentees({ date, classId = '', q = '', page = 1 } = {}, enabled = true) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['school', 'attendance-absentees', { date, classId, q, page }],
+    queryFn: () =>
+      client.get('/api/v1/school/attendance/absentees', {
+        query: { date, classId: classId || undefined, q: q || undefined, page, limit: 50 },
+      }),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: true,
+    enabled: Boolean(enabled && date),
+  });
+}
+
+export function useSchoolAttendanceClassDetail(classId, date) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['school', 'attendance-class', classId, date],
+    queryFn: () => client.get(`/api/v1/school/attendance/class/${classId}`, { query: { date } }),
+    refetchOnWindowFocus: true,
+    enabled: Boolean(classId && date),
+  });
+}
+
+export function useSchoolAttendanceTrend(from, to, enabled = true) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['school', 'attendance-trend', from, to],
+    queryFn: () => client.get('/api/v1/school/attendance/trend', { query: { from, to } }),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: true,
+    enabled: Boolean(enabled && from && to),
+  });
+}
+
+export function useSchoolAttendanceMonth(month, enabled = true) {
+  const { client } = usePortalAuth();
+  return useQuery({
+    queryKey: ['school', 'attendance-month', month],
+    queryFn: () => client.get('/api/v1/school/attendance/month', { query: { month } }),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: true,
+    enabled: Boolean(enabled && month),
   });
 }
 
@@ -190,6 +247,12 @@ export function useSchoolMutations() {
 
   return {
     updateSettings: useMutation({ mutationFn: (b) => client.patch('/api/v1/school/settings', b), onSuccess: () => inv('settings') }),
+    updateBranding: useMutation({
+      mutationFn: (b) => client.patch('/api/v1/school/branding', b),
+      onSuccess: () => {
+        inv('settings');
+      },
+    }),
     createStudent: useMutation({ mutationFn: (b) => client.post('/api/v1/school/students', b), onSuccess: () => inv() }),
     updateStudent: useMutation({ mutationFn: ({ id, ...b }) => client.patch(`/api/v1/school/students/${id}`, b), onSuccess: () => inv() }),
     deleteStudent: useMutation({ mutationFn: (id) => client.del(`/api/v1/school/students/${id}`), onSuccess: () => inv() }),
@@ -199,7 +262,19 @@ export function useSchoolMutations() {
     createStaff: useMutation({ mutationFn: (b) => client.post('/api/v1/school/staff', b), onSuccess: () => inv('staff') }),
     resetStaffPassword: useMutation({ mutationFn: (id) => client.post(`/api/v1/school/staff/${id}/reset-password`, {}), onSuccess: () => inv('staff') }),
     setStaffStatus: useMutation({ mutationFn: ({ id, status }) => client.patch(`/api/v1/school/staff/${id}`, { status }), onSuccess: () => inv('staff') }),
-    saveAttendance: useMutation({ mutationFn: (b) => client.put('/api/v1/school/attendance', b), onSuccess: () => { inv('attendance'); inv('attendance-summary'); inv('dashboard'); } }),
+    saveAttendance: useMutation({
+      mutationFn: (b) => client.put('/api/v1/school/attendance', b),
+      onSuccess: () => {
+        inv('attendance');
+        inv('attendance-summary');
+        inv('attendance-overview');
+        inv('attendance-absentees');
+        inv('attendance-class');
+        inv('attendance-trend');
+        inv('attendance-month');
+        inv('dashboard');
+      },
+    }),
     generateFees: useMutation({ mutationFn: (b) => client.post('/api/v1/school/fees/generate', b), onSuccess: () => { inv('fees'); inv('dashboard'); } }),
     collectFee: useMutation({ mutationFn: (b) => client.post('/api/v1/school/fees/collect', b), onSuccess: () => { inv('fees'); inv('fee-payments'); inv('dashboard'); } }),
     createAssignment: useMutation({ mutationFn: (b) => client.post('/api/v1/school/assignments', b), onSuccess: () => inv('assignments') }),

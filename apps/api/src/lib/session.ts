@@ -4,6 +4,12 @@ import { AppError } from './errors.js';
 import { issueTokenFor } from '../middleware/auth.js';
 import { verifyPassword } from './security.js';
 import { invalidateUserAuthCache } from '../middleware/auth.js';
+import {
+  landingForRole,
+  resolveSchoolBranding,
+  serializePublicBranding,
+  type SchoolBrandingSource,
+} from './branding.js';
 
 export const MAX_FAILED_LOGINS = 5;
 export const LOCK_MINUTES = 15;
@@ -49,15 +55,16 @@ export function publicUser(u: Pick<User, 'id' | 'name' | 'role' | 'subject' | 'a
   return { id: u.id, name: u.name, role: u.role, subject: u.subject, avatarUrl: u.avatarUrl, mustChangePassword: u.mustChangePassword };
 }
 
-export function publicSchool(s: Pick<School, 'id' | 'code' | 'name' | 'city' | 'status'>) {
-  return { id: s.id, code: s.code, name: s.name, city: s.city, status: s.status };
+export function publicSchool(s: SchoolBrandingSource) {
+  return serializePublicBranding(s);
 }
 
-export function sessionFor(user: User, school: School | null) {
+export async function sessionFor(user: User, school: School | null) {
   return {
     token: issueTokenFor(user),
     user: publicUser(user),
-    ...(school ? { school: publicSchool(school) } : {}),
+    landing: landingForRole(user.role),
+    ...(school ? { school: await resolveSchoolBranding(school) } : {}),
   };
 }
 

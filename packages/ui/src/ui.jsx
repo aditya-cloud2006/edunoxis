@@ -1,5 +1,6 @@
 import { Component, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
+import { getSchoolDisplayName, getSchoolShortName, SchoolLogoAvatar } from './branding.jsx';
 
 /** Format numeric amount in Indian Rupee currency notation. */
 export const formatCurrency = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -258,14 +259,19 @@ export function useToast() {
   return [msg ? <div className="toast" role="status">{msg}</div> : null, setMsg];
 }
 
-export function AdminLayout({ brand, sub, nav, base, user, onLogout, backTo = '/', backLabel = '← Switch Portal', footerAction }) {
+export function AdminLayout({ brand, sub, school, nav, base, user, onLogout, backTo = '/', backLabel = '← Switch Portal', footerAction }) {
   const [open, setOpen] = useState(false);
+  const displayName = school ? getSchoolDisplayName(school, brand) : brand;
+  const shortName = school ? getSchoolShortName(school) : brand;
   return (
     <div className="shell">
       <aside className={`side ${open ? 'open' : ''}`}>
-        <div className="brand">
-          <div><span className="dot" />{brand}</div>
-          <small>{sub}</small>
+        <div className="brand" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {school ? <SchoolLogoAvatar school={school} size={36} /> : <span className="dot" />}
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, lineHeight: 1.25 }}>{displayName}</div>
+            <small>{sub}</small>
+          </div>
         </div>
         <nav aria-label={sub}>
           {nav.map((n) => (
@@ -278,11 +284,26 @@ export function AdminLayout({ brand, sub, nav, base, user, onLogout, backTo = '/
         {footerAction}
         {onLogout && <button type="button" className="btn ghost sm" onClick={onLogout}>Sign Out</button>}
         {backTo && <Link className="back" to={backTo}>{backLabel}</Link>}
+        {school && (
+          <div className="powered-by" style={{ marginTop: 10, textAlign: 'center' }}>
+            Powered by <strong>Edunoxis</strong>
+          </div>
+        )}
       </aside>
       {open && <div className="side-backdrop" onClick={() => setOpen(false)} />}
       <div className="main">
         <header className="top no-print">
           <button type="button" className="btn ghost sm menu" onClick={() => setOpen(!open)} aria-label="Toggle navigation">☰</button>
+          {school && (
+            <div className="top-brand" data-testid="header-school-branding">
+              <SchoolLogoAvatar school={school} size={28} />
+              <div style={{ minWidth: 0 }}>
+                <span className="top-brand-full">{displayName}</span>
+                <span className="top-brand-short">{shortName}</span>
+                <small className="muted" style={{ display: 'block', fontSize: 11, lineHeight: 1.15 }}>{sub}</small>
+              </div>
+            </div>
+          )}
           <div className="grow" />
           <ThemeToggle />
           <div className="avatar" title={sub}>{user}</div>

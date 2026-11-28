@@ -3,8 +3,9 @@ import 'tokens.dart';
 
 export 'tokens.dart';
 
-ThemeData buildAppTheme(Brightness brightness) {
-  final p = brightness == Brightness.dark ? AppPalette.dark : AppPalette.light;
+ThemeData buildAppTheme(Brightness brightness, {Color? brandColor}) {
+  final base = brightness == Brightness.dark ? AppPalette.dark : AppPalette.light;
+  final p = base.withBrand(brandColor, brightness);
   final textTheme = AppTypography.buildTextTheme(p);
 
   final scheme = ColorScheme(

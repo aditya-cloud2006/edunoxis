@@ -17,11 +17,14 @@ filesRouter.use(
   requireRole('PRINCIPAL', 'CLERK', 'TEACHER', 'STUDENT_PARENT')
 );
 
+const BRANDING_MAX_BYTES = 1 * 1024 * 1024; // 1 MB
+const BRANDING_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
 const presignSchema = z.object({
   fileName: z.string().trim().min(1).max(160),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
   sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
-  category: z.enum(['ASSIGNMENT', 'STUDENT_PHOTO', 'NOTICE']).default('ASSIGNMENT'),
+  category: z.enum(['ASSIGNMENT', 'STUDENT_PHOTO', 'NOTICE', 'BRANDING']).default('ASSIGNMENT'),
 });
 
 filesRouter.post(
@@ -29,7 +32,17 @@ filesRouter.post(
   asyncHandler(async (req, res) => {
     const schoolId = req.tenantId!;
     const body = parseStrictBody(presignSchema, req.body);
-    if (body.category !== 'ASSIGNMENT' && req.auth!.role === 'STUDENT_PARENT') {
+    if (body.category === 'BRANDING') {
+      if (req.auth!.role !== 'PRINCIPAL') {
+        throw new AppError(403, 'Only Principals can upload institution branding assets', 'FORBIDDEN');
+      }
+      if (!BRANDING_MIME_TYPES.has(body.mimeType) || /\.svgz?$/i.test(body.fileName)) {
+        throw new AppError(400, 'Institution logo must be a PNG, JPEG, or WebP image (SVG is not permitted)', 'INVALID_FILE_TYPE');
+      }
+      if (body.sizeBytes > BRANDING_MAX_BYTES) {
+        throw new AppError(400, 'Logo image must be 1 MB or smaller', 'FILE_TOO_LARGE');
+      }
+    } else if (body.category !== 'ASSIGNMENT' && req.auth!.role === 'STUDENT_PARENT') {
       throw new AppError(403, 'Students can only upload assignment attachments', 'FORBIDDEN');
     }
 

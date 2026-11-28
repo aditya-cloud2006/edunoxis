@@ -9,8 +9,12 @@ import {
   Modal,
   PageHead,
   PaginationBar,
+  SchoolLogoAvatar,
   Table,
+  contrastWithWhite,
   formatCurrency,
+  safeBrandColor,
+  uploadFileWithPresign,
   useToast,
 } from '@school/ui';
 import { TODAY, usePortalAuth } from '@school/store';
@@ -649,17 +653,37 @@ export function Reports() {
   );
 }
 
+const BRAND_SWATCHES = [
+  { hex: '#e11d2e', name: 'Edunoxis Crimson' },
+  { hex: '#b91c1c', name: 'Deep Red' },
+  { hex: '#1d4ed8', name: 'Royal Blue' },
+  { hex: '#047857', name: 'Emerald' },
+  { hex: '#6d28d9', name: 'Indigo Violet' },
+  { hex: '#0f766e', name: 'Teal' },
+];
+
 export function Settings() {
-  const { user, refreshMe } = usePortalAuth();
+  const { user, client, refreshMe } = usePortalAuth();
   const [toast, show] = useToast();
   const { data, isLoading, error, refetch } = useSchoolSettings();
-  const { updateSettings } = useSchoolMutations();
+  const { updateSettings, updateBranding } = useSchoolMutations();
+  const [tab, setTab] = useState('branding');
   const [form, setForm] = useState(null);
+  const [brandForm, setBrandForm] = useState(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   if (isLoading) return <LoadingState label="Loading campus settings…" />;
   if (error) return <ErrorState error={error} onRetry={refetch} />;
   const s = data?.school || {};
   const val = form || { name: s.name || '', city: s.city || '', academicYear: s.academicYear || '2026-27' };
+  const bVal = brandForm || {
+    displayName: s.displayName || s.name || '',
+    shortName: s.shortName || '',
+    tagline: s.tagline || '',
+    brandColor: s.brandColor || '',
+    logoUrl: s.logoUrl || '',
+    logoFileId: s.logoFileId || '',
+  };
   const isPrincipal = user?.role === 'PRINCIPAL';
 
   const save = async (e) => {
@@ -674,21 +698,241 @@ export function Settings() {
     }
   };
 
+  const handleLogoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      return show('Please choose a PNG, JPEG, or WebP logo image (SVG is not allowed).');
+    }
+    if (file.size > 1 * 1024 * 1024) {
+      return show('Logo image must be 1 MB or smaller.');
+    }
+    setUploadingLogo(true);
+    try {
+      const uploaded = await uploadFileWithPresign(client, { file, category: 'BRANDING' });
+      const res = await updateBranding.mutateAsync({ logoFileId: uploaded.id });
+      await refreshMe();
+      setBrandForm((prev) => ({
+        ...(prev || bVal),
+        logoFileId: uploaded.id,
+        logoUrl: res?.school?.logoUrl || '',
+      }));
+      show('Logo uploaded and applied');
+    } catch (err) {
+      if (err?.code === 'STORAGE_NOT_CONFIGURED' || err?.status === 501) {
+        show('Object storage (S3) is not configured here. Enter an https:// PNG/JPG logo URL below or use initials.');
+      } else {
+        show(err?.message || 'Logo upload failed');
+      }
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const saveBranding = async (e) => {
+    e.preventDefault();
+    try {
+      const color = bVal.brandColor.trim();
+      if (color && !safeBrandColor(color)) {
+        return show('Brand color must be a valid hex (#RRGGBB) with strong white-text contrast.');
+      }
+      await updateBranding.mutateAsync({
+        displayName: bVal.displayName.trim(),
+        shortName: bVal.shortName.trim().toUpperCase(),
+        tagline: bVal.tagline.trim() || null,
+        brandColor: color || null,
+        ...(bVal.logoFileId && !bVal.logoUrl.trim() ? { logoFileId: bVal.logoFileId } : { logoUrl: bVal.logoUrl.trim() || null }),
+      });
+      await refreshMe();
+      setBrandForm(null);
+      show('Institution branding updated');
+    } catch (err) {
+      show(err?.message || 'Could not update branding');
+    }
+  };
+
+  const previewSchool = {
+    ...s,
+    displayName: bVal.displayName || s.name,
+    shortName: bVal.shortName || s.shortName,
+    tagline: bVal.tagline,
+    brandColor: safeBrandColor(bVal.brandColor) || s.brandColor,
+    logoUrl: bVal.logoUrl || s.logoUrl,
+  };
+  const typedColor = bVal.brandColor.trim();
+  const colorContrast = /^#[0-9a-fA-F]{6}$/.test(typedColor) ? contrastWithWhite(typedColor) : null;
+
   return (
     <>
-      <PageHead title="Institution Settings" subtitle={`School Code: ${s.code || '—'} · Plan: ${s.plan?.name || '—'}`} />
-      <Card style={{ maxWidth: 520 }}>
-        <form onSubmit={save}>
-          <Field label="School Name"><input value={val.name} onChange={(e) => setForm({ ...val, name: e.target.value })} disabled={!isPrincipal} required /></Field>
-          <Field label="City"><input value={val.city} onChange={(e) => setForm({ ...val, city: e.target.value })} disabled={!isPrincipal} required /></Field>
-          <Field label="Academic Year (YYYY-YY)"><input value={val.academicYear} onChange={(e) => setForm({ ...val, academicYear: e.target.value })} disabled={!isPrincipal} required /></Field>
-          {isPrincipal && (
-            <button type="submit" className="btn" disabled={updateSettings.isPending}>
-              {updateSettings.isPending ? 'Saving…' : 'Update Campus Settings'}
-            </button>
-          )}
-        </form>
-      </Card>
+      <PageHead
+        title="Institution Settings"
+        subtitle={`Code: ${s.code || '—'} · Type: ${s.institutionType || 'SCHOOL'} · Plan: ${s.plan?.name || '—'}`}
+      />
+
+      <div className="pills" role="tablist" aria-label="Settings sections" style={{ marginBottom: 16 }}>
+        <button type="button" role="tab" aria-selected={tab === 'branding'} className={tab === 'branding' ? 'on' : ''} onClick={() => setTab('branding')}>
+          Branding
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'general'} className={tab === 'general' ? 'on' : ''} onClick={() => setTab('general')}>
+          Campus Settings
+        </button>
+      </div>
+
+      {tab === 'branding' ? (
+        <div className="grid2">
+          <Card>
+            <h3 style={{ margin: '0 0 6px' }}>Institution Branding</h3>
+            <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
+              Customize how your school or college appears across login screens, headers, and mobile apps.
+            </p>
+            <form onSubmit={saveBranding}>
+              <Field label="Display Name">
+                <input
+                  value={bVal.displayName}
+                  onChange={(e) => setBrandForm({ ...bVal, displayName: e.target.value })}
+                  disabled={!isPrincipal}
+                  maxLength={120}
+                  required
+                />
+              </Field>
+              <div className="row" style={{ gap: 10 }}>
+                <div className="grow">
+                  <Field label="Short Name (Badge / Tab)">
+                    <input
+                      value={bVal.shortName}
+                      onChange={(e) => setBrandForm({ ...bVal, shortName: e.target.value.toUpperCase() })}
+                      disabled={!isPrincipal}
+                      maxLength={16}
+                      placeholder="e.g. SVM"
+                      required
+                    />
+                  </Field>
+                </div>
+                <div className="grow">
+                  <Field label="Institution Type (Read-Only)">
+                    <input value={s.institutionType || 'SCHOOL'} disabled />
+                  </Field>
+                </div>
+              </div>
+              <Field label="Tagline">
+                <input
+                  value={bVal.tagline}
+                  onChange={(e) => setBrandForm({ ...bVal, tagline: e.target.value })}
+                  disabled={!isPrincipal}
+                  maxLength={160}
+                  placeholder="e.g. Knowledge · Character · Excellence"
+                />
+              </Field>
+              <Field label="Brand Accent Color" hint={colorContrast != null ? `Contrast vs white: ${colorContrast.toFixed(1)}:1 ${colorContrast >= 4.5 ? '(Accessible)' : '(Too light — needs >= 4.5:1)'}` : 'Leave empty to use default Edunoxis Crimson'}>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                  {BRAND_SWATCHES.map((sw) => (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      disabled={!isPrincipal}
+                      aria-label={sw.name}
+                      title={sw.name}
+                      onClick={() => setBrandForm({ ...bVal, brandColor: sw.hex })}
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 999,
+                        background: sw.hex,
+                        border: bVal.brandColor.toLowerCase() === sw.hex ? '3px solid var(--text)' : '1px solid var(--border)',
+                        cursor: isPrincipal ? 'pointer' : 'default',
+                      }}
+                    />
+                  ))}
+                  {bVal.brandColor && isPrincipal && (
+                    <button type="button" className="btn ghost sm" onClick={() => setBrandForm({ ...bVal, brandColor: '' })}>
+                      Reset Red
+                    </button>
+                  )}
+                </div>
+                <input
+                  value={bVal.brandColor}
+                  onChange={(e) => setBrandForm({ ...bVal, brandColor: e.target.value })}
+                  disabled={!isPrincipal}
+                  placeholder="#e11d2e"
+                  aria-label="Brand Color Hex"
+                />
+              </Field>
+
+              <Field label="Institution Logo (PNG / JPG / WebP, max 1 MB)">
+                {isPrincipal && (
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <label className="btn ghost sm" style={{ cursor: uploadingLogo ? 'wait' : 'pointer' }}>
+                      {uploadingLogo ? 'Uploading…' : 'Upload Logo File'}
+                      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} disabled={uploadingLogo} style={{ display: 'none' }} />
+                    </label>
+                    {(bVal.logoUrl || bVal.logoFileId) && (
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => setBrandForm({ ...bVal, logoUrl: '', logoFileId: '' })}
+                      >
+                        Use Initials Only
+                      </button>
+                    )}
+                  </div>
+                )}
+                <input
+                  value={bVal.logoUrl}
+                  onChange={(e) => setBrandForm({ ...bVal, logoUrl: e.target.value, logoFileId: '' })}
+                  disabled={!isPrincipal}
+                  placeholder="Or paste https://.../logo.png"
+                />
+              </Field>
+
+              {isPrincipal && (
+                <button type="submit" className="btn" disabled={updateBranding.isPending}>
+                  {updateBranding.isPending ? 'Saving Branding…' : 'Save Branding'}
+                </button>
+              )}
+            </form>
+          </Card>
+
+          <Card>
+            <h3 style={{ margin: '0 0 12px' }}>Live Preview</h3>
+            <div className="prelogin-brand" style={{ marginBottom: 14 }}>
+              <SchoolLogoAvatar school={previewSchool} size={48} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>{previewSchool.displayName || 'Institution Name'}</div>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {previewSchool.tagline || `${previewSchool.shortName || s.code} · Powered by Edunoxis`}
+                </div>
+              </div>
+            </div>
+            <div style={{ padding: 14, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--panel2)' }}>
+              <small className="muted" style={{ display: 'block', marginBottom: 6 }}>Header &amp; Button Preview</small>
+              <button
+                type="button"
+                className="btn sm"
+                style={safeBrandColor(bVal.brandColor) ? { background: safeBrandColor(bVal.brandColor) } : undefined}
+              >
+                Sample Accent Action
+              </button>
+              <div className="powered-by" style={{ marginTop: 14 }}>
+                {previewSchool.shortName || s.shortName || s.code} · Powered by <strong>Edunoxis</strong>
+              </div>
+            </div>
+          </Card>
+        </div>
+      ) : (
+        <Card style={{ maxWidth: 520 }}>
+          <form onSubmit={save}>
+            <Field label="Legal School Name"><input value={val.name} onChange={(e) => setForm({ ...val, name: e.target.value })} disabled={!isPrincipal} required /></Field>
+            <Field label="City"><input value={val.city} onChange={(e) => setForm({ ...val, city: e.target.value })} disabled={!isPrincipal} required /></Field>
+            <Field label="Academic Year (YYYY-YY)"><input value={val.academicYear} onChange={(e) => setForm({ ...val, academicYear: e.target.value })} disabled={!isPrincipal} required /></Field>
+            {isPrincipal && (
+              <button type="submit" className="btn" disabled={updateSettings.isPending}>
+                {updateSettings.isPending ? 'Saving…' : 'Update Campus Settings'}
+              </button>
+            )}
+          </form>
+        </Card>
+      )}
       {toast}
     </>
   );

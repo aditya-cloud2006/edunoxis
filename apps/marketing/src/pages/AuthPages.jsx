@@ -1,21 +1,34 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Field, GoogleSignInButton, buildSsoLaunchUrl, createPortalClient, useToast } from '@school/ui';
+import {
+  Field,
+  GoogleSignInButton,
+  PreloginBrandHeader,
+  SchoolLogoAvatar,
+  buildSsoLaunchUrl,
+  createPortalClient,
+  getSchoolDisplayName,
+  useSchoolCodeLookup,
+  useToast,
+} from '@school/ui';
 import { PORTAL_URLS } from '../config.js';
 
 const publicClient = createPortalClient({ tokenKey: 'edunoxis_mkt_anon' });
 
-function mapRoleToPortal(role) {
-  if (role === 'SUPER_ADMIN') {
-    return { url: PORTAL_URLS.superAdmin || '/', label: 'Open Super Admin Console' };
-  }
-  if (['PRINCIPAL', 'ACCOUNTANT', 'LIBRARIAN', 'CLERK'].includes(role)) {
-    return { url: PORTAL_URLS.schoolAdmin, label: 'Open School Admin Console' };
-  }
-  if (role === 'TEACHER') {
-    return { url: PORTAL_URLS.teacher, label: 'Open Teacher Portal' };
-  }
-  return { url: PORTAL_URLS.studentApp, label: 'Open Student & Parent Portal' };
+function mapRoleToPortal(role, landingPortal) {
+  const slug = landingPortal || (
+    role === 'SUPER_ADMIN'
+      ? 'super-admin'
+      : role === 'TEACHER'
+      ? 'teacher'
+      : role === 'STUDENT_PARENT'
+      ? 'student'
+      : 'school-admin'
+  );
+  if (slug === 'super-admin') return { url: PORTAL_URLS.superAdmin || '/', label: 'Super Admin Console' };
+  if (slug === 'school-admin') return { url: PORTAL_URLS.schoolAdmin, label: 'Workspace Console' };
+  if (slug === 'teacher') return { url: PORTAL_URLS.teacher, label: 'Faculty Portal' };
+  return { url: PORTAL_URLS.studentApp, label: 'Student & Parent Portal' };
 }
 
 export function LoginPage() {
@@ -38,21 +51,20 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [schoolChoices, setSchoolChoices] = useState(null);
   const [pendingGoogleToken, setPendingGoogleToken] = useState('');
-  const [session, setSession] = useState(null);
+  const [redirecting, setRedirecting] = useState(null);
+  const preloginBranding = useSchoolCodeLookup(publicClient, schoolCode);
+
+  useEffect(() => {
+    if (!redirecting?.portalUrl || typeof window === 'undefined') return undefined;
+    const t = setTimeout(() => {
+      window.location.assign(redirecting.portalUrl);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [redirecting]);
 
   const saveSessionFromApi = (data, kindLabel) => {
-    const portal = mapRoleToPortal(data.user?.role);
-    const title = data.student
-      ? `${data.student.name} (${data.student.cls})`
-      : mode === 'institution'
-      ? data.school?.name || 'Institution Workspace'
-      : data.user?.name;
-    const subtitle = data.student
-      ? `Guardian: ${data.user?.name} · ${data.school?.name || ''}`
-      : mode === 'institution'
-      ? `Signed in as ${data.user?.name} (${data.user?.role})`
-      : `${data.user?.subject ? `${data.user.subject} Faculty · ` : ''}${data.school?.name || ''}`;
-
+    const portal = mapRoleToPortal(data.user?.role, data.landing?.portal);
+    const displayName = getSchoolDisplayName(data.school, portal.label);
     const portalUrl = buildSsoLaunchUrl(portal.url, {
       token: data.token || null,
       user: data.user,
@@ -60,10 +72,10 @@ export function LoginPage() {
       student: data.student || null,
     });
 
-    setSession({
+    setRedirecting({
       kind: kindLabel || data.user?.role,
-      title,
-      subtitle,
+      school: data.school || null,
+      displayName,
       portalUrl,
       portalLabel: portal.label,
     });
@@ -169,24 +181,20 @@ export function LoginPage() {
     }
   };
 
-  if (session) {
+  if (redirecting) {
     return (
       <div className="mkt-auth-wrap">
-        <div className="glass-card mkt-auth-box">
-          <span className="badge ok">{session.kind}</span>
-          <h2 style={{ marginTop: 12 }}>{session.title}</h2>
-          <p className="muted" style={{ marginTop: 4 }}>{session.subtitle}</p>
-          <p style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-            Credentials verified. Launch your dedicated workspace below.
-          </p>
-          <div className="row" style={{ marginTop: 18 }}>
-            <a className="btn" href={session.portalUrl} target="_blank" rel="noreferrer">
-              {session.portalLabel} →
-            </a>
-            <button type="button" className="btn ghost" onClick={() => setSession(null)}>
-              Switch Account
-            </button>
+        <div className="glass-card mkt-auth-box" style={{ textAlign: 'center', padding: 32 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+            <SchoolLogoAvatar school={redirecting.school} size={56} />
           </div>
+          <h2 style={{ margin: '0 0 6px' }}>Signing you in to {redirecting.displayName}...</h2>
+          <p className="muted" style={{ marginTop: 0, marginBottom: 16 }}>
+            Redirecting directly to {redirecting.portalLabel}
+          </p>
+          <a className="btn" href={redirecting.portalUrl}>
+            Continue to {redirecting.displayName} →
+          </a>
         </div>
       </div>
     );
@@ -195,10 +203,11 @@ export function LoginPage() {
   return (
     <div className="mkt-auth-wrap">
       <div className="glass-card mkt-auth-box">
-        <h2 style={{ marginBottom: 4 }}>Sign In to Edunoxis</h2>
-        <p className="muted" style={{ marginTop: 0, marginBottom: 18 }}>
-          Sign in with your school code and credentials, OTP, or Google account.
-        </p>
+        <PreloginBrandHeader
+          branding={preloginBranding}
+          fallbackTitle="Sign In to Edunoxis"
+          fallbackSub="Sign in with your school code and credentials, OTP, or Google account."
+        />
 
         <div className="mkt-seg" role="tablist" aria-label="Login type">
           <button type="button" className={mode === 'user' ? 'active' : ''} onClick={() => { setMode('user'); setErr(''); setSchoolChoices(null); }}>

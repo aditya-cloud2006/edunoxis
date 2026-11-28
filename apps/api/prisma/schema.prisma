@@ -16,6 +16,12 @@ enum SchoolStatus {
   EXPIRED
 }
 
+enum InstitutionType {
+  SCHOOL
+  COLLEGE
+  COACHING
+}
+
 enum UserRole {
   SUPER_ADMIN
   PRINCIPAL
@@ -113,17 +119,24 @@ model Plan {
 }
 
 model School {
-  id         String       @id @default(cuid())
-  code       String       @unique
-  name       String
-  city       String       @default("-")
-  planId     String
-  plan       Plan         @relation(fields: [planId], references: [id])
-  status     SchoolStatus @default(TRIAL)
-  expiryDate DateTime
-  academicYear String     @default("2026-27")
-  createdAt  DateTime     @default(now())
-  updatedAt  DateTime     @updatedAt
+  id              String          @id @default(cuid())
+  code            String          @unique
+  name            String
+  displayName     String?
+  shortName       String?
+  tagline         String?
+  logoFileId      String?
+  logoUrl         String?
+  institutionType InstitutionType @default(SCHOOL)
+  brandColor      String?
+  city            String          @default("-")
+  planId          String
+  plan            Plan            @relation(fields: [planId], references: [id])
+  status          SchoolStatus    @default(TRIAL)
+  expiryDate      DateTime
+  academicYear    String          @default("2026-27")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   feePayments      FeePayment[]
   feeOrders        FeeOrder[]
@@ -335,6 +348,7 @@ model AttendanceRecord {
 
   @@unique([schoolId, studentId, date])
   @@index([schoolId, classId, date])
+  @@index([schoolId, date, classId])
 }
 
 model FeeInvoice {

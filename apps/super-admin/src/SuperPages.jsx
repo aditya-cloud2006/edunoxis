@@ -11,9 +11,11 @@ import {
   OneTimeSecretBanner,
   PageHead,
   PaginationBar,
+  SchoolLogoAvatar,
   Stat,
   Table,
   formatCurrency,
+  getSchoolDisplayName,
   useToast,
 } from '@school/ui';
 import {
@@ -107,7 +109,20 @@ export function SuperSchools() {
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [createdSecret, setCreatedSecret] = useState(null);
-  const [form, setForm] = useState({ name: '', city: '', planName: 'Standard', adminName: '', adminEmail: '', status: 'TRIAL' });
+  const [form, setForm] = useState({
+    name: '',
+    displayName: '',
+    shortName: '',
+    institutionType: 'SCHOOL',
+    tagline: '',
+    brandColor: '',
+    logoUrl: '',
+    city: '',
+    planName: 'Standard',
+    adminName: '',
+    adminEmail: '',
+    status: 'TRIAL',
+  });
 
   const { data: plansData } = useSuperPlans();
   const { data, isLoading, error, refetch } = useSuperSchools({ page, q, status: statusFilter });
@@ -128,6 +143,12 @@ export function SuperSchools() {
     try {
       const res = await createSchool.mutateAsync({
         name: form.name.trim(),
+        ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
+        ...(form.shortName.trim() ? { shortName: form.shortName.trim().toUpperCase() } : {}),
+        institutionType: form.institutionType,
+        ...(form.tagline.trim() ? { tagline: form.tagline.trim() } : {}),
+        ...(form.brandColor.trim() ? { brandColor: form.brandColor.trim() } : {}),
+        ...(form.logoUrl.trim() ? { logoUrl: form.logoUrl.trim() } : {}),
         city: form.city.trim() || '-',
         planName: form.planName,
         adminName: form.adminName.trim() || 'School Principal',
@@ -136,7 +157,20 @@ export function SuperSchools() {
       });
       setCreatedSecret(res.credentials);
       setAddOpen(false);
-      setForm({ name: '', city: '', planName: plans[0]?.name || 'Standard', adminName: '', adminEmail: '', status: 'TRIAL' });
+      setForm({
+        name: '',
+        displayName: '',
+        shortName: '',
+        institutionType: 'SCHOOL',
+        tagline: '',
+        brandColor: '',
+        logoUrl: '',
+        city: '',
+        planName: plans[0]?.name || 'Standard',
+        adminName: '',
+        adminEmail: '',
+        status: 'TRIAL',
+      });
       show(`School ${res.school.code} onboarded`);
     } catch (err) {
       show(err?.message || 'Failed to create school');
@@ -150,12 +184,18 @@ export function SuperSchools() {
       await updateSchool.mutateAsync({
         id: editing.id,
         name: editing.name,
+        displayName: editing.displayName?.trim() || null,
+        shortName: editing.shortName?.trim().toUpperCase() || null,
+        institutionType: editing.institutionType,
+        tagline: editing.tagline?.trim() || null,
+        brandColor: editing.brandColor?.trim() || null,
+        logoUrl: editing.logoUrl?.trim() || null,
         city: editing.city,
         planName: editing.planName,
         status: editing.status,
       });
       setEditing(null);
-      show('School updated');
+      show('Institution updated');
     } catch (err) {
       show(err?.message || 'Failed to update school');
     }
@@ -218,7 +258,19 @@ export function SuperSchools() {
             pageSize={25}
             cols={[
               { key: 'code', label: 'Code' },
-              { key: 'name', label: 'School' },
+              {
+                key: 'name',
+                label: 'Institution',
+                render: (r) => (
+                  <div className="row" style={{ gap: 8 }}>
+                    <SchoolLogoAvatar school={r} size={28} />
+                    <div>
+                      <strong>{getSchoolDisplayName(r)}</strong>
+                      <small className="muted" style={{ display: 'block', fontSize: 11 }}>{r.institutionType || 'SCHOOL'}</small>
+                    </div>
+                  </div>
+                ),
+              },
               { key: 'city', label: 'City' },
               { key: 'plan', label: 'Plan', render: (r) => r.plan?.name || '—' },
               { key: 'students', label: 'Students', render: (r) => `${r._count?.students ?? 0} / ${r.plan?.studentLimit ?? '-'}` },
@@ -231,7 +283,21 @@ export function SuperSchools() {
                     <button
                       type="button"
                       className="btn ghost sm"
-                      onClick={() => setEditing({ id: r.id, name: r.name, city: r.city, planName: r.plan?.name || 'Standard', status: r.status })}
+                      onClick={() =>
+                        setEditing({
+                          id: r.id,
+                          name: r.name,
+                          displayName: r.displayName || r.name,
+                          shortName: r.shortName || '',
+                          institutionType: r.institutionType || 'SCHOOL',
+                          tagline: r.tagline || '',
+                          brandColor: r.brandColor || '',
+                          logoUrl: r.logoUrl || '',
+                          city: r.city,
+                          planName: r.plan?.name || 'Standard',
+                          status: r.status,
+                        })
+                      }
                     >
                       Edit
                     </button>
@@ -249,10 +315,44 @@ export function SuperSchools() {
       )}
 
       {addOpen && (
-        <Modal title="Onboard New School" onClose={() => setAddOpen(false)}>
+        <Modal title="Onboard New Institution" onClose={() => setAddOpen(false)}>
           <form onSubmit={handleCreate}>
             <Field label="School Name">
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            </Field>
+            <div className="row" style={{ gap: 8 }}>
+              <div className="grow">
+                <Field label="Display Name (Optional)">
+                  <input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} placeholder="Header display title" />
+                </Field>
+              </div>
+              <div className="grow">
+                <Field label="Short Name">
+                  <input value={form.shortName} onChange={(e) => setForm({ ...form, shortName: e.target.value.toUpperCase() })} maxLength={16} placeholder="SVM / NEC" />
+                </Field>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <div className="grow">
+                <Field label="Institution Type">
+                  <select value={form.institutionType} onChange={(e) => setForm({ ...form, institutionType: e.target.value })}>
+                    <option value="SCHOOL">SCHOOL</option>
+                    <option value="COLLEGE">COLLEGE</option>
+                    <option value="COACHING">COACHING</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="grow">
+                <Field label="Brand Color (Hex)">
+                  <input value={form.brandColor} onChange={(e) => setForm({ ...form, brandColor: e.target.value })} placeholder="#1d4ed8" />
+                </Field>
+              </div>
+            </div>
+            <Field label="Tagline (Optional)">
+              <input value={form.tagline} onChange={(e) => setForm({ ...form, tagline: e.target.value })} maxLength={160} placeholder="Excellence in Education" />
+            </Field>
+            <Field label="Logo URL (https://, non-SVG, optional)">
+              <input value={form.logoUrl} onChange={(e) => setForm({ ...form, logoUrl: e.target.value })} placeholder="https://.../crest.png" />
             </Field>
             <Field label="City">
               <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} required />
@@ -286,8 +386,49 @@ export function SuperSchools() {
       {editing && (
         <Modal title={`Edit ${editing.name}`} onClose={() => setEditing(null)}>
           <form onSubmit={handleUpdate}>
-            <Field label="Name">
+            <div className="prelogin-brand" style={{ marginBottom: 12 }}>
+              <SchoolLogoAvatar school={editing} size={40} />
+              <div>
+                <strong>{editing.displayName || editing.name}</strong>
+                <div className="muted" style={{ fontSize: 12 }}>{editing.institutionType || 'SCHOOL'}</div>
+              </div>
+            </div>
+            <Field label="Legal Name">
               <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} required />
+            </Field>
+            <div className="row" style={{ gap: 8 }}>
+              <div className="grow">
+                <Field label="Display Name">
+                  <input value={editing.displayName} onChange={(e) => setEditing({ ...editing, displayName: e.target.value })} />
+                </Field>
+              </div>
+              <div className="grow">
+                <Field label="Short Name">
+                  <input value={editing.shortName} onChange={(e) => setEditing({ ...editing, shortName: e.target.value.toUpperCase() })} maxLength={16} />
+                </Field>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <div className="grow">
+                <Field label="Institution Type">
+                  <select value={editing.institutionType} onChange={(e) => setEditing({ ...editing, institutionType: e.target.value })}>
+                    <option value="SCHOOL">SCHOOL</option>
+                    <option value="COLLEGE">COLLEGE</option>
+                    <option value="COACHING">COACHING</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="grow">
+                <Field label="Brand Color (Hex)">
+                  <input value={editing.brandColor} onChange={(e) => setEditing({ ...editing, brandColor: e.target.value })} placeholder="#1d4ed8" />
+                </Field>
+              </div>
+            </div>
+            <Field label="Tagline">
+              <input value={editing.tagline} onChange={(e) => setEditing({ ...editing, tagline: e.target.value })} maxLength={160} />
+            </Field>
+            <Field label="Logo URL (https://, non-SVG)">
+              <input value={editing.logoUrl} onChange={(e) => setEditing({ ...editing, logoUrl: e.target.value })} placeholder="https://.../crest.png" />
             </Field>
             <Field label="City">
               <input value={editing.city} onChange={(e) => setEditing({ ...editing, city: e.target.value })} required />

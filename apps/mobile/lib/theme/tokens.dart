@@ -291,6 +291,17 @@ class AppPalette extends ThemeExtension<AppPalette> {
     shadowTint: Color(0x00000000),
   );
 
+  AppPalette withBrand(Color? accent, Brightness brightness) {
+    if (accent == null) return this;
+    final isDark = brightness == Brightness.dark;
+    return copyWith(
+      brand: accent,
+      brandText: isDark ? Color.lerp(accent, Colors.white, 0.36)! : accent,
+      brandSoft: isDark ? accent.withValues(alpha: 0.20) : accent.withValues(alpha: 0.11),
+      heroEnd: Color.lerp(accent, Colors.black, isDark ? 0.42 : 0.22)!,
+    );
+  }
+
   @override
   AppPalette copyWith({
     Color? background,

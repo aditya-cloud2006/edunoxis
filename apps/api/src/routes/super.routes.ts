@@ -9,6 +9,14 @@ import { parseStrictBody } from '../lib/validation.js';
 import { recordAudit } from '../lib/audit.js';
 import { generatePassword, hashPassword } from '../lib/security.js';
 import { nextSeq } from '../lib/sequence.js';
+import {
+  contrastRatioWithWhite,
+  deriveShortName,
+  hasNoHtmlMarkup,
+  invalidateSchoolBrandingCache,
+  isSafeHttpsImageUrl,
+  isValidHexColor,
+} from '../lib/branding.js';
 
 export const superRouter = Router();
 
@@ -19,8 +27,29 @@ async function invoiceNo(tx: Parameters<typeof nextSeq>[0]) {
   return `INV-${y}-${String(await nextSeq(tx, 'platform-invoice', String(y))).padStart(6, '0')}`;
 }
 
+function validateOptionalBrandingInput(input: {
+  brandColor?: string | null;
+  logoUrl?: string | null;
+}) {
+  if (input.brandColor) {
+    const hex = input.brandColor.trim().toLowerCase();
+    if (!isValidHexColor(hex) || contrastRatioWithWhite(hex) < 4.5) {
+      throw new AppError(400, 'Brand color must be a valid hex (#RRGGBB) passing >= 4.5:1 white contrast', 'VALIDATION_ERROR');
+    }
+  }
+  if (input.logoUrl && !isSafeHttpsImageUrl(input.logoUrl)) {
+    throw new AppError(400, 'Logo URL must be an https:// non-SVG image link', 'VALIDATION_ERROR');
+  }
+}
+
 const createSchoolSchema = z.object({
-  name: z.string().trim().min(2).max(160),
+  name: z.string().trim().min(2).max(160).refine(hasNoHtmlMarkup, 'HTML characters not allowed'),
+  displayName: z.string().trim().min(2).max(120).refine(hasNoHtmlMarkup, 'HTML characters not allowed').optional(),
+  shortName: z.string().trim().min(1).max(16).refine(hasNoHtmlMarkup, 'HTML characters not allowed').optional(),
+  tagline: z.string().trim().max(160).refine(hasNoHtmlMarkup, 'HTML characters not allowed').optional(),
+  logoUrl: z.string().trim().max(500).optional(),
+  institutionType: z.enum(['SCHOOL', 'COLLEGE', 'COACHING']).default('SCHOOL'),
+  brandColor: z.string().trim().max(16).optional(),
   city: z.string().trim().default('-'),
   planName: z.string().trim().default('Standard'),
   adminName: z.string().trim().default('School Principal'),
@@ -29,7 +58,13 @@ const createSchoolSchema = z.object({
 });
 
 const updateSchoolSchema = z.object({
-  name: z.string().trim().min(2).optional(),
+  name: z.string().trim().min(2).refine(hasNoHtmlMarkup, 'HTML characters not allowed').optional(),
+  displayName: z.string().trim().min(2).max(120).refine(hasNoHtmlMarkup, 'HTML characters not allowed').nullable().optional(),
+  shortName: z.string().trim().min(1).max(16).refine(hasNoHtmlMarkup, 'HTML characters not allowed').nullable().optional(),
+  tagline: z.string().trim().max(160).refine(hasNoHtmlMarkup, 'HTML characters not allowed').nullable().optional(),
+  logoUrl: z.string().trim().max(500).nullable().optional(),
+  institutionType: z.enum(['SCHOOL', 'COLLEGE', 'COACHING']).optional(),
+  brandColor: z.string().trim().max(16).nullable().optional(),
   city: z.string().trim().optional(),
   planName: z.string().trim().optional(),
   status: z.enum(['TRIAL', 'ACTIVE', 'SUSPENDED', 'EXPIRED']).optional(),
@@ -127,6 +162,7 @@ superRouter.post(
   '/schools',
   asyncHandler(async (req, res) => {
     const body = parseStrictBody(createSchoolSchema, req.body);
+    validateOptionalBrandingInput(body);
     const plan = await prisma.plan.findFirst({ where: { name: body.planName } });
     if (!plan) throw new AppError(400, 'Plan not found', 'INVALID_PLAN');
 
@@ -139,8 +175,23 @@ superRouter.post(
       const code = `${prefix}-${crypto.randomInt(1000, 10000)}`;
       try {
         created = await prisma.$transaction(async (tx) => {
+          const displayName = body.displayName || body.name;
+          const shortName = body.shortName ? body.shortName.toUpperCase() : deriveShortName(displayName, code);
           const school = await tx.school.create({
-            data: { code, name: body.name, city: body.city, planId: plan.id, status: body.status, expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) },
+            data: {
+              code,
+              name: body.name,
+              displayName,
+              shortName,
+              tagline: body.tagline || null,
+              logoUrl: body.logoUrl || null,
+              institutionType: body.institutionType,
+              brandColor: body.brandColor ? body.brandColor.toLowerCase() : null,
+              city: body.city,
+              planId: plan.id,
+              status: body.status,
+              expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            },
             include: { plan: true },
           });
           await tx.user.create({
@@ -175,6 +226,7 @@ superRouter.patch(
   '/schools/:id',
   asyncHandler(async (req, res) => {
     const body = parseStrictBody(updateSchoolSchema, req.body);
+    validateOptionalBrandingInput(body);
     let planId: string | undefined;
     if (body.planName) {
       const plan = await prisma.plan.findFirst({ where: { name: body.planName } });
@@ -186,6 +238,12 @@ superRouter.patch(
       where: { id: String(req.params.id) },
       data: {
         ...(body.name ? { name: body.name } : {}),
+        ...(body.displayName !== undefined ? { displayName: body.displayName || undefined } : {}),
+        ...(body.shortName !== undefined ? { shortName: body.shortName ? body.shortName.toUpperCase() : null } : {}),
+        ...(body.tagline !== undefined ? { tagline: body.tagline || null } : {}),
+        ...(body.logoUrl !== undefined ? { logoUrl: body.logoUrl || null, ...(body.logoUrl ? { logoFileId: null } : {}) } : {}),
+        ...(body.institutionType ? { institutionType: body.institutionType } : {}),
+        ...(body.brandColor !== undefined ? { brandColor: body.brandColor ? body.brandColor.toLowerCase() : null } : {}),
         ...(body.city ? { city: body.city } : {}),
         ...(planId ? { planId } : {}),
         ...(body.status ? { status: body.status } : {}),
@@ -203,6 +261,7 @@ superRouter.patch(
       entityId: school.id,
     });
     await invalidateSchoolAuthCache(school.id);
+    await invalidateSchoolBrandingCache(school.id, school.code);
 
     res.json({ school });
   })
@@ -230,6 +289,7 @@ superRouter.post(
       entityId: school.id,
     });
     await invalidateSchoolAuthCache(school.id);
+    await invalidateSchoolBrandingCache(school.id, school.code);
 
     res.json({ school });
   })

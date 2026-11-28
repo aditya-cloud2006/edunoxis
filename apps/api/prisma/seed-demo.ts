@@ -116,12 +116,21 @@ async function main() {
     create: {
       code: 'SVM-01',
       name: 'Saraswati Vidya Mandir (Demo)',
+      displayName: 'Saraswati Vidya Mandir',
+      shortName: 'SVM',
+      tagline: 'Knowledge · Character · Excellence',
+      institutionType: 'SCHOOL',
       city: 'Bhopal',
       planId: standard.id,
       status: 'ACTIVE',
       expiryDate: new Date('2027-03-31T00:00:00Z'),
     },
-    update: {},
+    update: {
+      displayName: 'Saraswati Vidya Mandir',
+      shortName: 'SVM',
+      tagline: 'Knowledge · Character · Excellence',
+      institutionType: 'SCHOOL',
+    },
   });
 
   await prisma.subscriptionInvoice.upsert({

@@ -12,7 +12,8 @@ import { getRedis, requireRedisForSecurity } from '../lib/redis.js';
 import { parseStrictBody } from '../lib/validation.js';
 import { env } from '../config/env.js';
 import { assertStrongPassword, hashPassword, hmacHex, normalizePhone, otpKey, randomDigits, safeEqualHex, verifyPassword } from '../lib/security.js';
-import { assertSchoolUsable, checkPasswordWithLockout, markLoggedIn, publicSchool, publicUser, revokeSessions, sessionFor, STAFF_ROLES } from '../lib/session.js';
+import { assertSchoolUsable, checkPasswordWithLockout, markLoggedIn, publicUser, revokeSessions, sessionFor, STAFF_ROLES } from '../lib/session.js';
+import { deriveShortName, getPublicBrandingByCode, resolveSchoolBranding } from '../lib/branding.js';
 import { nextSeq } from '../lib/sequence.js';
 import { enqueueSms } from '../lib/smsQueue.js';
 
@@ -100,6 +101,28 @@ publicRouter.get('/auth/config', (_req, res) => {
     signupEnabled: env.signupEnabled,
   });
 });
+
+publicRouter.get(
+  '/school-branding/:schoolCode',
+  asyncHandler(async (req, res) => {
+    await mapRedisDown(
+      (async () => {
+        const n = await bumpCounter(`cap:brand:${req.ip}`, 300);
+        if (n > 60) throw new AppError(429, 'Too many branding lookups, please try again shortly', 'RATE_LIMITED');
+      })()
+    );
+    const code = String(req.params.schoolCode || '').trim();
+    if (!/^[a-zA-Z0-9-]{2,24}$/.test(code)) {
+      throw new AppError(404, 'Institution not found', 'NOT_FOUND');
+    }
+    const branding = await getPublicBrandingByCode(code);
+    if (!branding) {
+      throw new AppError(404, 'Institution not found', 'NOT_FOUND');
+    }
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=240');
+    res.json({ branding });
+  })
+);
 
 publicRouter.post(
   '/leads',
@@ -237,7 +260,7 @@ publicRouter.post(
     await markLoggedIn(active.id);
     const child = children.find((c) => c.id === active.studentId)!;
     res.json({
-      ...sessionFor(active, school),
+      ...(await sessionFor(active, school)),
       student: { id: child.id, name: child.name, admNo: child.admNo, cls: child.cls.name, roll: child.roll },
       children: children
         .filter((c) => users.some((u) => u.studentId === c.id))
@@ -285,7 +308,7 @@ publicRouter.post(
     });
     const checked = await checkPasswordWithLockout(user, password);
     await markLoggedIn(checked.id);
-    res.json(sessionFor(checked, null));
+    res.json(await sessionFor(checked, null));
   })
 );
 
@@ -299,11 +322,18 @@ publicRouter.get(
       where: { id: req.auth!.sub },
       select: {
         id: true, name: true, role: true, username: true, subject: true, avatarUrl: true, mustChangePassword: true,
-        school: { select: { id: true, code: true, name: true, city: true, status: true } },
+        school: {
+          select: {
+            id: true, code: true, name: true, displayName: true, shortName: true, tagline: true,
+            logoFileId: true, logoUrl: true, institutionType: true, brandColor: true, city: true, status: true,
+          },
+        },
         student: { select: { id: true, admNo: true, name: true, roll: true, cls: { select: { name: true } } } },
       },
     });
-    res.json({ user });
+    if (!user) return res.json({ user: null });
+    const resolvedSchool = user.school ? await resolveSchoolBranding(user.school) : null;
+    res.json({ user: { ...user, school: resolvedSchool } });
   })
 );
 
@@ -359,7 +389,16 @@ async function createTrialSchool(req: Request, input: {
     try {
       return await prisma.$transaction(async (tx) => {
         const school = await tx.school.create({
-          data: { code, name: input.schoolName, city: input.city, planId: input.plan.id, status: 'TRIAL', expiryDate },
+          data: {
+            code,
+            name: input.schoolName,
+            displayName: input.schoolName,
+            shortName: deriveShortName(input.schoolName, code),
+            city: input.city,
+            planId: input.plan.id,
+            status: 'TRIAL',
+            expiryDate,
+          },
         });
         const admin = await tx.user.create({
           data: {
@@ -399,7 +438,8 @@ publicRouter.post(
       admin: { name: body.adminName, email: body.email, phone: body.phone, passwordHash: await hashPassword(body.password) },
     });
     await recordAudit({ schoolId: school.id, actorId: admin.id, actorRole: 'PRINCIPAL', action: 'SIGNUP_INSTITUTION', entity: 'School', entityId: school.id });
-    res.status(201).json({ ...sessionFor(admin, school), school: { ...publicSchool(school), expiryDate: school.expiryDate }, credentials: { schoolCode: school.code, username: admin.username } });
+    const sess = await sessionFor(admin, school);
+    res.status(201).json({ ...sess, school: { ...sess.school, expiryDate: school.expiryDate }, credentials: { schoolCode: school.code, username: admin.username } });
   })
 );
 
@@ -453,7 +493,7 @@ publicRouter.post(
       if (found.status === 'DISABLED') throw new AppError(403, 'Account is disabled', 'ACCOUNT_DISABLED');
       const user = await linkGoogle(found, profile);
       await markLoggedIn(user.id);
-      return res.json(sessionFor(user, null));
+      return res.json(await sessionFor(user, null));
     }
 
     const roleFilter =
@@ -476,13 +516,17 @@ publicRouter.post(
     if (usable.length > 1) {
       return res.json({
         requiresSchoolSelection: true,
-        schools: usable.map((m) => ({ code: m.school!.code, name: m.school!.name, role: m.role })),
+        schools: usable.map((m) => ({
+          code: m.school!.code,
+          name: (m.school!.displayName || m.school!.name),
+          role: m.role,
+        })),
       });
     }
     const user = await linkGoogle(usable[0], profile);
     const school = usable[0].school as School;
     await markLoggedIn(user.id);
-    res.json(sessionFor(user, school));
+    res.json(await sessionFor(user, school));
   })
 );
 
@@ -502,7 +546,8 @@ publicRouter.post(
       admin: { name: profile.name, email: profile.email, phone: body.phone, passwordHash: '', googleId: profile.googleId, avatarUrl: profile.avatarUrl },
     });
     await recordAudit({ schoolId: school.id, actorId: admin.id, actorRole: 'PRINCIPAL', action: 'GOOGLE_SIGNUP_INSTITUTION', entity: 'School', entityId: school.id });
-    res.status(201).json({ ...sessionFor(admin, school), school: { ...publicSchool(school), expiryDate: school.expiryDate } });
+    const sess = await sessionFor(admin, school);
+    res.status(201).json({ ...sess, school: { ...sess.school, expiryDate: school.expiryDate } });
   })
 );
 
@@ -538,7 +583,7 @@ publicRouter.post(
       if (body.email && !user.email) {
         await prisma.user.update({ where: { id: user.id }, data: { email: body.email.toLowerCase() } });
       }
-      return res.json({ activated: true, role: 'TEACHER', name: user.name, school: publicSchool(school) });
+      return res.json({ activated: true, role: 'TEACHER', name: user.name, school: await resolveSchoolBranding(school) });
     }
 
     const student = await prisma.student.findFirst({
@@ -564,7 +609,7 @@ publicRouter.post(
     if (body.email && !portalUser.email) {
       await prisma.user.update({ where: { id: portalUser.id }, data: { email: body.email.toLowerCase() } });
     }
-    return res.json({ activated: true, role: 'STUDENT_PARENT', name: student.name, school: publicSchool(school) });
+    return res.json({ activated: true, role: 'STUDENT_PARENT', name: student.name, school: await resolveSchoolBranding(school) });
   })
 );
 

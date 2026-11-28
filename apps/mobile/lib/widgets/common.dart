@@ -6,6 +6,7 @@ import 'feedback.dart';
 export 'surfaces.dart';
 export 'feedback.dart';
 export 'inputs.dart';
+export 'branding.dart';
 
 String formatRupee(int amount) {
   final negative = amount < 0;

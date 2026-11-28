@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../data/models.dart';
 import '../state/erp_store.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
@@ -32,10 +33,37 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _userErr;
   String? _pwErr;
   String? _errorBanner;
+  SchoolBranding? _previewBranding;
+  Timer? _brandTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schoolCodeCtrl.addListener(_onSchoolCodeChanged);
+  }
+
+  void _onSchoolCodeChanged() {
+    _brandTimer?.cancel();
+    final code = _schoolCodeCtrl.text.trim().toUpperCase();
+    if (code.length < 3) {
+      if (_previewBranding != null) setState(() => _previewBranding = null);
+      return;
+    }
+    final store = context.findAncestorWidgetOfExactType<ErpScope>()?.notifier;
+    if (store == null) return;
+    _brandTimer = Timer(const Duration(milliseconds: 220), () async {
+      if (!mounted) return;
+      final b = await store.lookupPublicBranding(code);
+      if (mounted && _schoolCodeCtrl.text.trim().toUpperCase() == code) {
+        setState(() => _previewBranding = b);
+      }
+    });
+  }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _brandTimer?.cancel();
     _schoolCodeCtrl.dispose();
     _phoneCtrl.dispose();
     _teacherUserCtrl.dispose();
@@ -190,26 +218,37 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: AppSizes.tileIconBox,
-                        height: AppSizes.tileIconBox,
-                        decoration: BoxDecoration(
-                          color: p.onBrand.withValues(alpha: 0.16),
-                          borderRadius: AppRadius.input,
+                      if (_previewBranding != null)
+                        SchoolBrandAvatar(
+                          branding: _previewBranding,
+                          size: AppSizes.tileIconBox,
+                          inverted: true,
+                        )
+                      else
+                        Container(
+                          width: AppSizes.tileIconBox,
+                          height: AppSizes.tileIconBox,
+                          decoration: BoxDecoration(
+                            color: p.onBrand.withValues(alpha: 0.16),
+                            borderRadius: AppRadius.input,
+                          ),
+                          child: const Icon(Icons.school_rounded),
                         ),
-                        child: const Icon(Icons.school_rounded),
-                      ),
                       const SizedBox(width: AppSpacing.md),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'EDUNOXIS CAMPUS',
+                              _previewBranding != null
+                                  ? '${_previewBranding!.shortName} · POWERED BY EDUNOXIS'
+                                  : 'EDUNOXIS CAMPUS',
                               style: context.text.labelSmall?.copyWith(color: p.heroMuted),
                             ),
                             Text(
-                              'Welcome back',
+                              _previewBranding != null
+                                  ? 'Sign in to ${_previewBranding!.displayName}'
+                                  : 'Welcome back',
                               style: context.text.titleMedium?.copyWith(color: p.heroText),
                             ),
                           ],
@@ -219,7 +258,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: AppSpacing.md),
                   Text(
-                    'Sign in to view daily attendance, timetable, homework, and campus updates.',
+                    _previewBranding?.tagline?.isNotEmpty == true
+                        ? _previewBranding!.tagline!
+                        : 'Sign in to view daily attendance, timetable, homework, and campus updates.',
                     style: context.text.bodyMedium?.copyWith(color: p.heroMuted),
                   ),
                 ],
