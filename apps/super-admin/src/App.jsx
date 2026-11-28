@@ -4,6 +4,7 @@ import {
   AdminLayout,
   Card,
   ChangePasswordCard,
+  DemoBanner,
   ErrorBoundary,
   Field,
   GoogleSignInButton,
@@ -190,6 +191,7 @@ function SuperPortalGate() {
 export default function App() {
   return (
     <ErrorBoundary>
+      <DemoBanner />
       <PortalAuthProvider portalKey="super">
         <SuperPortalGate />
       </PortalAuthProvider>

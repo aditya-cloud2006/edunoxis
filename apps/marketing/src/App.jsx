@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { ErrorBoundary } from '@school/ui';
+import { DemoBanner, ErrorBoundary } from '@school/ui';
 import { PORTAL_URLS } from './config.js';
 import { BrandIcon } from './components/Icons.jsx';
 import { HomePage } from './pages/HomePage.jsx';
@@ -97,6 +97,7 @@ function Navbar() {
 
   return (
     <div className="mkt-nav-wrap">
+      <DemoBanner />
       <header className={`mkt-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="mkt-nav-inner">
           <Link to="/" className="mkt-logo" onClick={() => { setMenuOpen(false); setActiveSection(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
@@ -198,9 +199,10 @@ function Footer() {
           <div>
             <b style={{ fontSize: 13 }}>Customer Portals</b>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
-              <a href={PORTAL_URLS.schoolAdmin} target="_blank" rel="noreferrer"><small>School Admin Console</small></a>
-              <a href={PORTAL_URLS.teacher} target="_blank" rel="noreferrer"><small>Teacher Portal</small></a>
-              <a href={PORTAL_URLS.studentApp} target="_blank" rel="noreferrer"><small>Student &amp; Parent Portal</small></a>
+              {PORTAL_URLS.schoolAdmin && <a href={PORTAL_URLS.schoolAdmin} target="_blank" rel="noreferrer"><small>School Admin Console</small></a>}
+              {PORTAL_URLS.teacher && <a href={PORTAL_URLS.teacher} target="_blank" rel="noreferrer"><small>Teacher Portal</small></a>}
+              {PORTAL_URLS.studentApp && <a href={PORTAL_URLS.studentApp} target="_blank" rel="noreferrer"><small>Student &amp; Parent Portal</small></a>}
+              {PORTAL_URLS.superAdmin && <a href={PORTAL_URLS.superAdmin} target="_blank" rel="noreferrer"><small>Super Admin Console</small></a>}
             </div>
           </div>
         </div>

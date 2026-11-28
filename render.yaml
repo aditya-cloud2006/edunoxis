@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: edunoxis-demo-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run prisma:generate -w @school/api && npm run build -w @school/api
+    startCommand: node apps/api/dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: development
+      - key: ALLOW_DEMO_OTP
+        value: "true"
+      - key: ENABLE_SMS_QUEUE
+        value: "false"
+      - key: SIGNUP_ENABLED
+        value: "true"
+      - key: CLUSTER_WORKERS
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: RATE_LIMIT_PER_MIN
+        value: "300"
+      - key: LOG_LEVEL
+        value: info
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false

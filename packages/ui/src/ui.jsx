@@ -4,6 +4,18 @@ import { Link, NavLink, Outlet } from 'react-router-dom';
 /** Format numeric amount in Indian Rupee currency notation. */
 export const formatCurrency = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
+/** Visible banner shown across portals when running a public demo build (VITE_DEMO=true). */
+export function DemoBanner() {
+  const isDemo = typeof import.meta !== 'undefined' && import.meta.env?.VITE_DEMO === 'true';
+  if (!isDemo) return null;
+  return (
+    <div className="demo-banner no-print" role="status">
+      <strong>DEMO MODE</strong>
+      <span>Sample data only — do not enter real student or personal records. (Demo Parent OTP: 1234)</span>
+    </div>
+  );
+}
+
 /** Trigger a client-side CSV download compatible with Microsoft Excel. */
 export function downloadCsv(filename, headers, rows) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

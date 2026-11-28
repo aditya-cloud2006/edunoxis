@@ -20,6 +20,7 @@ const envSchema = z.object({
   REDIS_URL: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().default(''),
   ALLOW_DEMO_OTP: bool.default('true'),
+  ENABLE_SMS_QUEUE: bool.default('false'),
   SMS_WEBHOOK_URL: z.string().default(''),
   S3_ENDPOINT: z.string().default(''),
   S3_REGION: z.string().default('ap-south-1'),
@@ -104,6 +105,7 @@ export const env = {
   REDIS_URL: d.REDIS_URL ?? (isProd ? '' : 'redis://localhost:6380'),
   /** Demo OTP (1234) can never be enabled in production. */
   allowDemoOtp: d.ALLOW_DEMO_OTP === 'true' && !isProd,
+  smsQueueEnabled: d.ENABLE_SMS_QUEUE === 'true',
   signupEnabled: d.SIGNUP_ENABLED === 'true',
   corsOriginList: (d.CORS_ORIGINS ?? DEV_ORIGINS).split(',').map((o) => o.trim()).filter(Boolean),
   superAdminIps: d.SUPER_ADMIN_IP_ALLOWLIST.split(',').map((o) => o.trim()).filter(Boolean),

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AdminLayout,
   Card,
+  DemoBanner,
   ErrorBoundary,
   Field,
   GoogleSignInButton,
@@ -209,6 +210,7 @@ function StudentGate() {
 export default function App() {
   return (
     <ErrorBoundary>
+      <DemoBanner />
       <PortalAuthProvider portalKey="student">
         <StudentGate />
       </PortalAuthProvider>

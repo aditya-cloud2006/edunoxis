@@ -337,3 +337,26 @@ tbody tr:hover { background: var(--red-soft); }
   color: var(--red);
   font-weight: 600;
 }
+.demo-banner {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 12px;
+  line-height: 1.35;
+  background: linear-gradient(90deg, #161013, #9f1222);
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+.demo-banner strong {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}

@@ -4,6 +4,7 @@ import {
   AdminLayout,
   Card,
   ChangePasswordCard,
+  DemoBanner,
   ErrorBoundary,
   Field,
   GoogleSignInButton,
@@ -182,6 +183,7 @@ function RoutesForLayout({ user, school, logout }) {
 export default function App() {
   return (
     <ErrorBoundary>
+      <DemoBanner />
       <PortalAuthProvider portalKey="teacher">
         <TeacherGate />
       </PortalAuthProvider>

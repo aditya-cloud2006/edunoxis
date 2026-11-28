@@ -25,6 +25,7 @@ function bullConnection(): ConnectionOptions | null {
     port: Number(u.port) || 6379,
     password: u.password || undefined,
     username: u.username || undefined,
+    ...(u.protocol === 'rediss:' ? { tls: {} } : {}),
     maxRetriesPerRequest: null,
   };
 }
@@ -52,7 +53,7 @@ async function dispatchSmsWebhook(payload: SmsJobPayload): Promise<void> {
 }
 
 export function startSmsQueue(): void {
-  if (_queue) return;
+  if (!env.smsQueueEnabled || _queue) return;
   const redis = getRedis();
   const conn = bullConnection();
   if (!conn || !redis || redis.status !== 'ready') return;
@@ -85,7 +86,7 @@ export function startSmsQueue(): void {
  * Falls back to fire-and-forget direct dispatch only in dev/test when Redis queue is uninitialized.
  */
 export async function enqueueSms(payload: SmsJobPayload): Promise<{ queued: boolean }> {
-  if (!_queue) startSmsQueue();
+  if (!_queue && env.smsQueueEnabled) startSmsQueue();
   if (_queue) {
     await _queue.add(payload.kind, payload);
     return { queued: true };

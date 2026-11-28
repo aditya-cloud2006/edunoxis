@@ -41,7 +41,7 @@ if (cluster.isPrimary && WORKER_COUNT > 1) {
     logger.error('redis_required_in_production');
     process.exit(1);
   }
-  if (redisOk) startSmsQueue();
+  if (redisOk && env.smsQueueEnabled) startSmsQueue();
   const { createApp } = await import('./app.js');
   const app = createApp();
 

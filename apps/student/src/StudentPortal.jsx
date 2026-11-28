@@ -160,12 +160,18 @@ function StudentFees() {
 
   const fees = data?.fees || [];
   const onlineEnabled = Boolean(data?.onlinePaymentsEnabled);
+  const isDemo = Boolean(import.meta.env?.VITE_DEMO === 'true');
   const totalDue = fees.reduce((s, f) => s + Math.max(0, f.total - f.paid), 0);
   const totalPaid = fees.reduce((s, f) => s + Number(f.paid || 0), 0);
 
   return (
     <>
       <PageHead title="Fee Dues & Receipts" subtitle="Server-verified payments and downloadable receipts" />
+      {isDemo && !onlineEnabled && (
+        <div className="banner-warn" style={{ marginBottom: 12 }}>
+          Online payments are disabled in this demo (Razorpay test keys not set on API). Offline receipts and fee ledgers still work.
+        </div>
+      )}
       <div className="kpis">
         <Stat label="Pending Dues" value={formatCurrency(totalDue)} red={totalDue > 0} />
         <Stat label="Total Paid" value={formatCurrency(totalPaid)} />
@@ -196,7 +202,7 @@ function StudentFees() {
                           {payingId === r.id ? 'Opening…' : 'Pay Online'}
                         </button>
                       )}
-                      {due > 0 && !onlineEnabled && <small className="muted">Pay at Office</small>}
+                      {due > 0 && !onlineEnabled && <small className="muted">{isDemo ? 'Disabled in demo' : 'Pay at Office'}</small>}
                       {(r.payments || []).length > 0 && (
                         <button type="button" className="btn ghost sm" onClick={() => setReceiptModal(r)}>Receipts</button>
                       )}
